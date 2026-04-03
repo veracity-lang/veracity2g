@@ -256,6 +256,54 @@ Proof.
       * assumption.
     + reflexivity. 
 Qed.
+(* ================================================================= *)
+(** Commutativity definitions *)
+(* ================================================================= *)
+Definition commute_st (c1 c2 : cmd) (s0:state) : Prop :=
+    forall s1 s12 s2 s21,
+    ⟪ c1 , s0 ⟫ => s1 ->
+    ⟪ c2 , s1 ⟫ => s12 ->
+    ⟪ c2 , s0 ⟫ => s2 ->
+    ⟪ c1 , s2 ⟫ => s21 ->
+    s12 = s21.
+
+Definition commute_cond (c1 c2 : cmd) (p:assertion) : Prop :=
+   forall s, p s -> commute_st c1 c2 s.
+
+Notation "p =~> c1 |><| c2" := (commute_cond c1 c2 p)
+  (at level 50, c2 at next level).
+
+Definition inv_test (P:assertion) (b:bexp) : assertion :=
+   fun s => P s /\ beval s b = true.
+
+Notation "P /-\ b" := (inv_test P b)
+  (at level 10, b at next level).
+
+Lemma commute_while : forall P b c1 c2,
+  {{ P /-\ b }} c2 {{ P }} ->
+  commute_cond c1 c2 (P /-\ b) ->
+  {{ P /-\ b }} c2 {{ P /-\ b }} ->
+  {{ P /-\ b }} c2 {{ P /-\ b }} ->
+  (* Conclusion *)
+  P =~> (WHILE b DO c2 END) |><| c1.
+Proof.
+  intros P b c1 c2 H1 H2 H3 H4.
+  (* Induction on the derivation of the big-step relation *)
+  remember (WHILE b DO c2 END) as loop eqn:Heq.
+  induction Hstep; inversion Heq; subst.
+  - (* WhileFalse *)
+    split; assumption.
+  - (* WhileTrue *)
+    apply IHHstep2.
+    + apply Hbody with s.
+      * split; assumption.
+      * assumption.
+    + reflexivity. 
+
+  intros s s' HI Hstep.
+
+
+
 
 (* ================================================================= *)
 (** ** Example: summing 1..n *)
