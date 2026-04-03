@@ -251,10 +251,10 @@ Proof.
     split; assumption.
   - (* WhileTrue *)
     apply IHHstep2.
-    + reflexivity.
     + apply Hbody with s.
       * split; assumption.
       * assumption.
+    + reflexivity. 
 Qed.
 
 (* ================================================================= *)
