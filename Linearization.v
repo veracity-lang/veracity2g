@@ -7,13 +7,13 @@
 
     The key theorem proved here is [two_job_comm]:
 
-        sound_comm_cond G φ (j_body j1) (j_body j2) →
+        flat_sound_comm_cond G φ (j_body j1) (j_body j2) →
         φ s0 (j_lstate j1) (j_lstate j2) = true →
         runs_seq G [j1;j2] s0 s2  →
         runs_seq G [j2;j1] s0 s2' →
         globally_eq G s2 s2'
 
-    which is [sound_comm_cond] from Commutativity.v lifted to the
+    which is [flat_sound_comm_cond] from Commutativity.v lifted to the
     job-list level.  The proof is a direct unfolding + application.
 
     [linearization_exists] (the n-job generalisation) is stated as an
@@ -118,16 +118,16 @@ Qed.
 (** Running two jobs in either order produces the same final global
     state, provided the commutativity condition holds.
 
-    This is [sound_comm_cond] (Commutativity.v Def. F.3) lifted to the
+    This is [flat_sound_comm_cond] (Commutativity.v Def. F.3) lifted to the
     [runs_seq] level.  The proof unpacks the sequential runs into the
-    four hypotheses that [sound_comm_cond] expects. *)
+    four hypotheses that [flat_sound_comm_cond] expects. *)
 
 Lemma two_job_comm :
   forall (G   : is_global)
          (phi : state -> state -> state -> bool)
          (j1 j2 : job)
          (s0 s2 s2' : state),
-  sound_comm_cond G phi (j_body j1) (j_body j2) ->
+  flat_sound_comm_cond G phi (j_body j1) (j_body j2) ->
   phi s0 (j_lstate j1) (j_lstate j2) = true ->
   runs_seq G [j1; j2] s0 s2  ->
   runs_seq G [j2; j1] s0 s2' ->
@@ -140,7 +140,7 @@ Proof.
   (* Decompose order 2: j2 then j1 *)
   apply runs_seq_cons_inv in Hbwd  as [s1' [H2  Hbwd']].
   apply runs_seq_one_inv  in Hbwd' as H21.
-  (* Apply sound_comm_cond directly *)
+  (* Apply flat_sound_comm_cond directly *)
   exact (Hcomm s0 (j_lstate j1) (j_lstate j2) Hphi
                s1 s2 s1' s2' H1 H12 H2 H21).
 Qed.
@@ -189,7 +189,7 @@ Qed.
     a permutation [lin] that respects term-dep waiting sets.
 
     Comm-dep constraints impose NO ordering requirement: if
-    [sound_comm_cond] holds, either order is safe. *)
+    [flat_sound_comm_cond] holds, either order is safe. *)
 
 (** Position of [jid] in a job list (0-based).  [None] if absent. *)
 Fixpoint index_of (jid : job_id) (js : list job) : option nat :=
@@ -246,7 +246,7 @@ Definition consistent_linearization
        to swap adjacent comm-dep pairs (a bubble-sort argument).
 
     The [all_pairwise_comm] hypothesis below captures the requirement
-    that [sound_comm_cond] holds for every pair of non-ancestor jobs
+    that [flat_sound_comm_cond] holds for every pair of non-ancestor jobs
     (with the commutativity condition evaluated at the jobs' lstate
     and the current global state).
 
@@ -260,7 +260,7 @@ Definition all_pairwise_comm
   In j1 jobs -> In j2 jobs ->
   j_jid j1 <> j_jid j2 ->
   exists phi,
-    sound_comm_cond G phi (j_body j1) (j_body j2) /\
+    flat_sound_comm_cond G phi (j_body j1) (j_body j2) /\
     phi s_gl (j_lstate j1) (j_lstate j2) = true.
 
 Axiom linearization_exists :

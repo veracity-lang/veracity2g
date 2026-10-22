@@ -51,7 +51,7 @@ Open Scope string_scope.
 
       [all_pairwise_comm G jobs s_gl]: for every pair of distinct jobs
       j1, j2 in [jobs], there exists a φ such that
-        sound_comm_cond G φ (j_body j1) (j_body j2) ∧
+        flat_sound_comm_cond G φ (j_body j1) (j_body j2) ∧
         φ s_gl (j_lstate j1) (j_lstate j2) = true.
 
     This is the runtime check performed by [SC_DepElim] in Jobs.v:
@@ -142,14 +142,14 @@ Qed.
     ✓ Ex. 2.1 both serial orders reduce to the same array state.
 
     Stage 2 (Commutativity.v):
-    ✓ [sound_comm_cond G φ sf sg] — Def. F.3 of the paper.
+    ✓ [flat_sound_comm_cond G φ sf sg] — Def. F.3 of the paper.
     ✓ [update_comm], [st_merge_global] — key state-algebra lemmas.
     ✓ [ex21_different_indices_commute] — concrete soundness proof.
 
     Stage 3 (Jobs.v):
     ✓ [config], [job], [task], [wset] — the runtime state structure.
     ✓ [config_step] — the six transition rules (Fig. rules).
-    ✓ [SC_DepElim] uses [sound_comm_cond] for comm-dep elimination.
+    ✓ [SC_DepElim] uses [flat_sound_comm_cond] for comm-dep elimination.
     ✓ [complete_execution], [terminal] — execution lifecycle.
 
     Stage 4 (Linearization.v):

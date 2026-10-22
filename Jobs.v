@@ -9,7 +9,7 @@
       [config] — the full runtime state: (J^R, J^W, σ_gl, T)
 
     The six transition rules (Fig. rules) are defined as [Inductive config_step].
-    [depelim] references [sound_comm_cond] from Commutativity.v:
+    [depelim] references [flat_sound_comm_cond] from Commutativity.v:
     a waiting job may drop a commutative dependency when the condition holds. *)
 
 From Stdlib Require Import Strings.String.
@@ -197,7 +197,7 @@ Inductive config_step : config -> config -> Prop :=
       A waiting job drops one job id [jid] from its job-wait set when
       either (a) that job has already terminated, or
              (b) the commutativity condition holds (comm dep eliminated early).
-      Case (b) uses [sound_comm_cond] from Commutativity.v. *)
+      Case (b) uses [flat_sound_comm_cond] from Commutativity.v. *)
   | SC_DepElim :
       forall (j : job) (jid : job_id) (w : wset) (jw_rest : list (job * wset))
              (jr : list job) (s_gl : state) (T : task_list),
@@ -213,7 +213,7 @@ Inductive config_step : config -> config -> Prop :=
          j_jid j2 = jid /\
          (* there exists a sound commutativity condition satisfied right now *)
          exists (G : is_global) (phi : state -> state -> state -> bool),
-           sound_comm_cond G phi (j_body j2) (j_body j) /\
+           flat_sound_comm_cond G phi (j_body j2) (j_body j) /\
            phi (c_gstate {| c_running := jr; c_waiting := (j, w) :: jw_rest;
                             c_gstate := s_gl; c_tasks := T |})
                (j_lstate j2) (j_lstate j) = true) ->

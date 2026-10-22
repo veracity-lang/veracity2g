@@ -288,17 +288,62 @@ Proof.
 Qed.
 
 (* ================================================================= *)
-(** * 7. What's next: Stage 2 (Commutativity.v) *)
+(** * 7. Written Variables *)
 (* ================================================================= *)
 
-(** Stage 2 will define [sound_comm_cond \u03c6 sf sg]:
+(** [writes c]: the variables that [c] may assign (a syntactic
+    over-approximation).  The well-formedness rules (W1) and (W2) of
+    Sec. 4 are stated in terms of it (Commutativity.v, §9). *)
+Fixpoint writes (c : cmd) : list var :=
+  match c with
+  | CSkip       => []
+  | CAsgn x _   => [x]
+  | CSeq c1 c2  => writes c1 ++ writes c2
+  | CIf _ c1 c2 => writes c1 ++ writes c2
+  | CWhile _ c1 => writes c1
+  | CNCB _ _ c1 => writes c1
+  end.
 
-      \u2200 \u03c3_gl \u03c3_f \u03c3_g,
-        [executions of sf and sg in both orders produce same final \u03c3_gl]
-        when \u03c6 \u03c3_gl (\u03c3_f restricted to NCB params) (\u03c3_g restricted to NCB params) = true
+(** A step never introduces new written variables. *)
+Lemma step_writes_incl : forall c s c' s',
+  ⟨ c , s ⟩ ↝ ⟨ c' , s' ⟩ -> incl (writes c') (writes c).
+Proof.
+  intros c s c' s' H.
+  induction H; simpl; unfold incl in *; intros y Hy;
+    repeat rewrite in_app_iff in *; simpl in *; firstorder.
+Qed.
 
-    and prove that the Ex. 2.1 condition  (i_f \u2260 i_g)  is sound for the
-    task2_body / task3_body pair when they operate on different array indices.
+(** A step leaves every variable that the command does not write unchanged. *)
+Lemma step_unwritten : forall c s c' s' x,
+  ⟨ c , s ⟩ ↝ ⟨ c' , s' ⟩ -> ~ In x (writes c) -> s' x = s x.
+Proof.
+  intros c s c' s' x H.
+  induction H as [y a s | c1 c1' c2 s s' Hstep IH | | | | |];
+    simpl; intros Hx; try reflexivity.
+  - unfold update. destruct (String.eqb x y) eqn:E; [| reflexivity].
+    apply String.eqb_eq in E. subst. exfalso. apply Hx. left. reflexivity.
+  - apply IH. intro Hin. apply Hx. apply in_or_app. left. exact Hin.
+Qed.
 
-    Note: [test.v] has a related [commute_cond] definition (big-step, flat state).
-    Stage 2 generalizes it to work with the global/local state split. *)
+(** ... and so does any number of steps.  This is what makes the final
+    fragment-local states of Def. Valid safe to discard under (W1)/(W2). *)
+Lemma multi_step_unwritten : forall c s c' s' x,
+  ⟨ c , s ⟩ ↝* ⟨ c' , s' ⟩ -> ~ In x (writes c) -> s' x = s x.
+Proof.
+  intros c s c' s' x H.
+  induction H as [| c1 s1 c2 s2 c3 s3 Hstep Hmulti IH]; intros Hx.
+  - reflexivity.
+  - rewrite IH.
+    + eapply step_unwritten; eassumption.
+    + intro Hin. apply Hx. eapply step_writes_incl; eassumption.
+Qed.
+
+(* ================================================================= *)
+(** * 8. What's next: Stage 2 (Commutativity.v) *)
+(* ================================================================= *)
+
+(** Commutativity.v defines NCB declarations (parameters, read-only inputs
+    In_f, body locals), the merge σ_f ⊕ σ_gl in which the local state takes
+    precedence, the well-formedness rules (W1)/(W2), a syntax for
+    commutativity conditions interpreted over the state triple Π, and
+    [sound_comm_cond] (Def. Valid). *)
