@@ -1,19 +1,27 @@
 (** Jobs.v — Stage 3 of 5: Tasks, Jobs, and Concurrent Configurations
 
-    We define the concurrent execution model from Sec. 4 and Apx. E of the paper.
+    We define the concurrent execution model from Sec. 6 and Apx. model of
+    the paper.
 
     Key types:
-      [task]   — a task id, a body (cmd), and a list of predecessor task ids
-      [job]    — a running instance of a task: its ids, local state, and remaining body
+      [task]   — a task id, a body (cmd), predecessor task ids, and the
+                 variables declared in the body
+      [job]    — a running instance of a task: its ids, its frame (the
+                 variables held locally), local state, and remaining body
       [wset]   — what a waiting job is waiting for: job ids + task ids
-      [config] — the full runtime state: (J^R, J^W, σ_gl, T)
+      [config] — the runtime state (J^R, J^W, σ_gl, T) plus a counter for
+                 fresh job ids
 
-    The six transition rules (Fig. rules) are defined as [Inductive config_step].
-    [depelim] references [flat_sound_comm_cond] from Commutativity.v:
-    a waiting job may drop a commutative dependency when the condition holds. *)
+    The six transition rules (Fig. rules) are [config_step], labeled by
+    [event]s, so that an execution is a trace of events.  A job's local
+    step runs on σ_l ⊕ σ_gl and splits the result as [run_ncb] does
+    (Commutativity.v); SC_DepElim evaluates the specification's condition
+    on the waiting and the existing job's local states; SC_ForkTask
+    executes the newJob statements produced by ReconstructAST (JobGen.v). *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
+From Stdlib Require Import ZArith.ZArith.
 From Stdlib Require Import Lists.List.
 From Stdlib Require Import Bool.Bool.
 Import ListNotations.
@@ -22,6 +30,8 @@ Require Import Language.
 Require Import Commutativity.
 
 Open Scope string_scope.
+Open Scope nat_scope.
+Open Scope list_scope.
 
 (* ================================================================= *)
 (** * 1. Task and Job Identifiers *)
@@ -36,18 +46,19 @@ Definition task_id := nat.
 
 (** A [task] packages a command together with its structural metadata.
     [t_preds] are the task ids whose jobs must finish (or be commuted away)
-    before this task's jobs may proceed — i.e., the predecessors in the
-    spawning DAG T from the paper. *)
+    before this task's jobs may proceed — the predecessors in the spawning
+    DAG T.  [t_locals] are the variables declared in the body (for an NCB
+    task, [n_locals]); together with the passed arguments they form the
+    frame of the task's jobs. *)
 Record task : Type := {
-  t_id   : task_id;
-  t_body : cmd;
-  t_preds : list task_id
+  t_id     : task_id;
+  t_body   : cmd;
+  t_preds  : list task_id;
+  t_locals : list var
 }.
 
-(** A [task_list] is the set of all tasks in the job-generating program. *)
 Definition task_list := list task.
 
-(** Look up a task by id.  Returns [None] if not found. *)
 Fixpoint find_task (T : task_list) (tid : task_id) : option task :=
   match T with
   | []     => None
@@ -60,21 +71,21 @@ Fixpoint find_task (T : task_list) (tid : task_id) : option task :=
 (* ================================================================= *)
 
 (** A [job] is a running (or waiting) instance of a task.
-    [j_jid]   — unique job id (fresh at fork time)
-    [j_tid]   — which task this job is an instance of
+    [j_frame]  — the variables held by the local state (passed arguments
+                 and body locals); everything else is in σ_gl
     [j_lstate] — the job's private (local) state
-    [j_body]  — remaining command to execute *)
+    [j_body]   — remaining command to execute *)
 Record job : Type := {
-  j_jid   : job_id;
-  j_tid   : task_id;
+  j_jid    : job_id;
+  j_tid    : task_id;
+  j_frame  : list var;
   j_lstate : state;
-  j_body  : cmd
+  j_body   : cmd
 }.
 
 (** A [wset] (waiting set) captures what a job is blocked on.
     [ws_jobs]  — job ids that must terminate (or be commuted away)
-    [ws_tasks] — task ids for which we still need to call [waitnewtask]
-                 (i.e., future jobs of that task not yet seen) *)
+    [ws_tasks] — task ids for which we still need to call [waitnewtask] *)
 Record wset : Type := {
   ws_jobs  : list job_id;
   ws_tasks : list task_id
@@ -86,325 +97,257 @@ Definition empty_wset : wset := {| ws_jobs := []; ws_tasks := [] |}.
 (** * 4. Configuration *)
 (* ================================================================= *)
 
-(** A configuration is the complete runtime state.
-    Mirrors (J^R, J^W, σ_gl, T) from the paper. *)
+(** (J^R, J^W, σ_gl, T), and [c_next], the next fresh job id. *)
 Record config : Type := {
-  c_running : list job;                 (* J^R: jobs currently executing *)
-  c_waiting : list (job * wset);        (* J^W: jobs blocked on dependencies *)
-  c_gstate  : state;                    (* σ_gl: shared global state *)
-  c_tasks   : task_list                 (* T: static task list *)
+  c_running : list job;
+  c_waiting : list (job * wset);
+  c_gstate  : state;
+  c_tasks   : task_list;
+  c_next    : job_id
 }.
 
-(** All jobs in a configuration (running ∪ waiting). *)
 Definition all_jobs (cfg : config) : list job :=
   c_running cfg ++ map fst (c_waiting cfg).
 
-(** Look up whether a job id exists in the configuration. *)
 Definition job_exists (cfg : config) (jid : job_id) : bool :=
   existsb (fun j => Nat.eqb (j_jid j) jid) (all_jobs cfg).
 
-(* ================================================================= *)
-(** * 5. Fresh Job IDs *)
-(* ================================================================= *)
-
-(** [max_jid cfg] returns one more than the largest job id in [cfg],
-    guaranteeing a fresh id at fork time. *)
-Definition max_jid (cfg : config) : job_id :=
-  S (fold_right (fun j acc => Nat.max (j_jid j) acc) 0 (all_jobs cfg)).
+(** Job ids are distinct and below the counter. *)
+Definition ids_fresh (cfg : config) : Prop :=
+  NoDup (map j_jid (all_jobs cfg)) /\
+  forall j, In j (all_jobs cfg) -> j_jid j < c_next cfg.
 
 (* ================================================================= *)
-(** * 6. Dependency Kinds *)
+(** * 5. Dependency Kinds *)
 (* ================================================================= *)
 
-(** A dependency between two jobs is either a data dependency
-    (the waiting job must wait until the other terminates) or
-    a commutative dependency (can be eliminated early if φ holds). *)
 Inductive dep_kind : Type :=
   | DepTerm : dep_kind    (* must wait for termination *)
   | DepComm : dep_kind.   (* can be eliminated by commutativity check *)
 
 (* ================================================================= *)
-(** * 6b. State Merge Notation *)
+(** * 6. The Next newJob of a Body *)
 (* ================================================================= *)
 
-(** [⊕] notation for state merge used in SC_Local.
-    The local state overlays its non-global variables onto the global state. *)
-Notation "l '⊕' g" := (st_merge (fun _ => false) l g)
-  (at level 50).
+(** [head_newjob c = Some (tid, args, c')] when the next action of [c] is
+    newJob(tid, args) and [c'] is what remains after it. *)
+Fixpoint head_newjob (c : cmd) : option (task_id * list var * cmd) :=
+  match c with
+  | CNewJob t args => Some (t, args, SKIP)
+  | CSeq c1 c2 =>
+      match head_newjob c1 with
+      | Some (t, args, c1') => Some (t, args, CSeq c1' c2)
+      | None => None
+      end
+  | _ => None
+  end.
+
+(** Forking does not change what the job itself computes. *)
+Lemma head_newjob_strip : forall c t args rest,
+  head_newjob c = Some (t, args, rest) -> strip rest = strip c.
+Proof.
+  induction c; simpl; intros t args rest H; try discriminate.
+  - destruct (head_newjob c1) as [[[t' a'] c1'] |] eqn:E; [| discriminate].
+    injection H as -> -> <-. simpl. rewrite (IHc1 _ _ _ eq_refl). reflexivity.
+  - injection H as -> -> <-. reflexivity.
+Qed.
+
+(** The new job of task [t], spawned with arguments [args] by a parent
+    whose view of the state is [σ]: σ_j = σ↾args (Apx. model, ForkTask). *)
+Definition mk_child (jid : job_id) (t : task) (args : list var) (σ : state) : job :=
+  {| j_jid := jid; j_tid := t_id t; j_frame := args ++ t_locals t;
+     j_lstate := restrict args σ; j_body := t_body t |}.
 
 (* ================================================================= *)
-(** * 7. Transition Rules *)
+(** * 7. Events and Transition Rules *)
 (* ================================================================= *)
 
-(** [config_step cfg cfg'] is the one-step concurrent transition relation.
-    It has exactly six constructors matching the six rules in Fig. rules. *)
+(** Each transition is labeled by the job it concerns.  Only [ELocal]
+    changes the shared state. *)
+Inductive event : Type :=
+  | ELocal    : job_id -> event
+  | ETerm     : job_id -> event
+  | EWaitNew  : job_id -> event
+  | EDepElim  : job_id -> job_id -> event
+  | EFinish   : job_id -> event
+  | EFork     : job_id -> job -> event.   (* parent id, new job *)
 
-Inductive config_step : config -> config -> Prop :=
+Section Rules.
+
+(** The commutativity specification, by task: [spec t t'] is the
+    condition φ under which a job of task t may proceed past a job of
+    task t'.  Its soundness (Def. Valid) is checked statically
+    (Examples.v); the runtime only evaluates it. *)
+Variable spec : task_id -> task_id -> option cond.
+
+Inductive config_step : config -> event -> config -> Prop :=
 
   (** ── SC_Local ────────────────────────────────────────────────────────
-      A running job takes one sequential step inside its body.
-      Only the job's local state and the global state may change. *)
+      A running job takes one sequential step on σ_l ⊕ σ_gl.  The result
+      is split as in [run_ncb]: the local state takes it whole (only its
+      frame is ever read), and the shared state takes it outside the frame. *)
   | SC_Local :
-      forall (j : job) (jr : list job) (jw : list (job * wset))
-             (s_gl s_gl' : state) (T : task_list)
-             (body' : cmd) (l' : state),
-      (* j takes a sequential step with its local state merged with the global state *)
-      ⟨ j_body j , j_lstate j ⊕ s_gl ⟩ ↝ ⟨ body' , l' ⊕ s_gl' ⟩ ->
+      forall jr1 j jr2 jw g T n body' s',
+      ⟨ j_body j , merge (j_frame j) (j_lstate j) g ⟩ ↝ ⟨ body' , s' ⟩ ->
       config_step
-        {| c_running := j :: jr; c_waiting := jw; c_gstate := s_gl; c_tasks := T |}
-        {| c_running := {| j_jid   := j_jid j;
-                           j_tid   := j_tid j;
-                           j_lstate := l';
-                           j_body  := body' |} :: jr;
-           c_waiting := jw; c_gstate := s_gl'; c_tasks := T |}
+        {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
+           c_tasks := T; c_next := n |}
+        (ELocal (j_jid j))
+        {| c_running := jr1 ++ {| j_jid := j_jid j; j_tid := j_tid j;
+                                  j_frame := j_frame j; j_lstate := s';
+                                  j_body := body' |} :: jr2;
+           c_waiting := jw; c_gstate := merge (j_frame j) g s';
+           c_tasks := T; c_next := n |}
 
-  (** ── SC_Terminate ────────────────────────────────────────────────────
-      A running job whose body is SKIP is removed from J^R. *)
+  (** ── SC_Terminate ──────────────────────────────────────────────────── *)
   | SC_Terminate :
-      forall (j : job) (jr : list job) (jw : list (job * wset))
-             (s_gl : state) (T : task_list),
+      forall jr1 j jr2 jw g T n,
       j_body j = SKIP ->
       config_step
-        {| c_running := j :: jr; c_waiting := jw; c_gstate := s_gl; c_tasks := T |}
-        {| c_running := jr;      c_waiting := jw; c_gstate := s_gl; c_tasks := T |}
+        {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
+           c_tasks := T; c_next := n |}
+        (ETerm (j_jid j))
+        {| c_running := jr1 ++ jr2; c_waiting := jw; c_gstate := g;
+           c_tasks := T; c_next := n |}
 
-  (** ── SC_WaitNewTask ──────────────────────────────────────────────────
-      A waiting job with a non-empty task-wait set picks one task id t
-      and expands its job-wait set to include ALL current jobs of task t.
-      The task id t is removed from the task-wait set. *)
+  (** ── SC_WaitNewTask ────────────────────────────────────────────────────
+      A waiting job picks a task id t from its task-wait set and waits on
+      all current jobs of task t. *)
   | SC_WaitNewTask :
-      forall (j : job) (w : wset) (jw_rest : list (job * wset))
-             (jids : list job_id) (t : task_id) (s_gl : state) (T : task_list)
-             (jr : list job),
-      (* t is in the task-wait set *)
+      forall jr jw1 j w jw2 t jids g T n,
       In t (ws_tasks w) ->
-      (* jids = all job ids in the config whose task id = t, except j itself *)
       jids = filter (fun jid => negb (Nat.eqb jid (j_jid j)))
-               (map j_jid
-                 (filter (fun jb => Nat.eqb (j_tid jb) t)
-                   (jr ++ map fst jw_rest))) ->
+               (map j_jid (filter (fun jb => Nat.eqb (j_tid jb) t)
+                                  (jr ++ map fst (jw1 ++ jw2)))) ->
       config_step
+        {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2; c_gstate := g;
+           c_tasks := T; c_next := n |}
+        (EWaitNew (j_jid j))
         {| c_running := jr;
-           c_waiting := (j, w) :: jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
-        {| c_running := jr;
-           c_waiting := (j, {| ws_jobs  := jids ++ ws_jobs w;
-                                ws_tasks := remove Nat.eq_dec t (ws_tasks w) |})
-                        :: jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
+           c_waiting := jw1 ++ (j, {| ws_jobs  := jids ++ ws_jobs w;
+                                      ws_tasks := remove Nat.eq_dec t (ws_tasks w) |})
+                        :: jw2;
+           c_gstate := g; c_tasks := T; c_next := n |}
 
   (** ── SC_DepElim ──────────────────────────────────────────────────────
-      A waiting job drops one job id [jid] from its job-wait set when
-      either (a) that job has already terminated, or
-             (b) the commutativity condition holds (comm dep eliminated early).
-      Case (b) uses [flat_sound_comm_cond] from Commutativity.v. *)
+      A waiting job j drops [jid] from its job-wait set when that job has
+      terminated, or when the condition of the entry for j's task and
+      jid's task holds on Π(σ_gl, σ_l, σ_l'), j's state first (Apx. model). *)
   | SC_DepElim :
-      forall (j : job) (jid : job_id) (w : wset) (jw_rest : list (job * wset))
-             (jr : list job) (s_gl : state) (T : task_list),
-      (* jid is in j's job-wait set *)
+      forall jr jw1 j w jw2 jid g T n,
       In jid (ws_jobs w) ->
-      (* either jid no longer exists in the config (terminated),
-         or the commutativity condition for j vs the job with id jid holds *)
-      (job_exists {| c_running := jr; c_waiting := (j, w) :: jw_rest;
-                     c_gstate := s_gl; c_tasks := T |} jid = false
+      (job_exists {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2;
+                     c_gstate := g; c_tasks := T; c_next := n |} jid = false
        \/
-       exists (j2 : job),
-         In j2 (jr ++ map fst jw_rest) /\
-         j_jid j2 = jid /\
-         (* there exists a sound commutativity condition satisfied right now *)
-         exists (G : is_global) (phi : state -> state -> state -> bool),
-           flat_sound_comm_cond G phi (j_body j2) (j_body j) /\
-           phi (c_gstate {| c_running := jr; c_waiting := (j, w) :: jw_rest;
-                            c_gstate := s_gl; c_tasks := T |})
-               (j_lstate j2) (j_lstate j) = true) ->
+       exists j2 φ,
+         In j2 (jr ++ map fst (jw1 ++ jw2)) /\ j_jid j2 = jid /\
+         spec (j_tid j) (j_tid j2) = Some φ /\
+         cond_eval g (j_lstate j) (j_lstate j2) φ = true) ->
       config_step
+        {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2; c_gstate := g;
+           c_tasks := T; c_next := n |}
+        (EDepElim (j_jid j) jid)
         {| c_running := jr;
-           c_waiting := (j, w) :: jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
-        {| c_running := jr;
-           c_waiting := (j, {| ws_jobs  := remove Nat.eq_dec jid (ws_jobs w);
-                                ws_tasks := ws_tasks w |})
-                        :: jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
+           c_waiting := jw1 ++ (j, {| ws_jobs  := remove Nat.eq_dec jid (ws_jobs w);
+                                      ws_tasks := ws_tasks w |}) :: jw2;
+           c_gstate := g; c_tasks := T; c_next := n |}
 
-  (** ── SC_FinishWait ───────────────────────────────────────────────────
-      A waiting job with an empty wait set moves to J^R. *)
+  (** ── SC_FinishWait ─────────────────────────────────────────────────── *)
   | SC_FinishWait :
-      forall (j : job) (jw_rest : list (job * wset))
-             (jr : list job) (s_gl : state) (T : task_list),
+      forall jr jw1 j jw2 g T n,
       config_step
-        {| c_running := jr;
-           c_waiting := (j, empty_wset) :: jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
-        {| c_running := j :: jr;
-           c_waiting := jw_rest;
-           c_gstate  := s_gl; c_tasks := T |}
+        {| c_running := jr; c_waiting := jw1 ++ (j, empty_wset) :: jw2;
+           c_gstate := g; c_tasks := T; c_next := n |}
+        (EFinish (j_jid j))
+        {| c_running := j :: jr; c_waiting := jw1 ++ jw2;
+           c_gstate := g; c_tasks := T; c_next := n |}
 
   (** ── SC_ForkTask ─────────────────────────────────────────────────────
-      A running job executes [asyncJob(tid_j, σ_j)], spawning a new job.
-      The new job starts in J^W with:
-        - ws_jobs  = all current jobs whose task is a direct predecessor of tid_j
-                     in the spawning DAG (excluding the parent task)
-        - ws_tasks = the remaining predecessor task ids (to be waited on later
-                     via SC_WaitNewTask once those jobs exist) *)
+      A running job whose next action is newJob(tid, args) spawns a job of
+      task tid and continues with the rest of its body.  The new job holds
+      the parent's current values of [args] and starts in J^W, waiting on
+      all current jobs whose task is a direct predecessor of tid (excluding
+      the parent's task).  Deferred predecessors (ws_tasks) are simplified
+      to the empty list. *)
   | SC_ForkTask :
-      forall (j : job) (jr : list job) (jw : list (job * wset))
-             (s_gl : state) (T : task_list)
-             (tid_j : task_id) (s_j : state) (rest : cmd)
-             (t_new : task) (preds_direct preds_deferred : list task_id)
-             (init_wait : list job_id),
-      (* the parent's remaining body starts with asyncJob then continues *)
-      j_body j = (CSeq (CAsgn "asyncJob" (ANum tid_j)) rest) \/
-      True ->  (* placeholder: actual asyncJob encoding handled in implementation *)
-      (* look up the new task *)
-      find_task T tid_j = Some t_new ->
-      (* all predecessors of tid_j, minus the current job's own task *)
-      preds_direct  = filter (fun p => negb (Nat.eqb p (j_tid j))) (t_preds t_new) ->
-      preds_deferred = []  ->  (* simplified: all preds treated as direct for now *)
-      (* init_wait = job ids currently running or waiting with a pred task id *)
+      forall jr1 j jr2 jw g T n tid args rest t preds init_wait,
+      head_newjob (j_body j) = Some (tid, args, rest) ->
+      find_task T tid = Some t ->
+      preds = filter (fun p => negb (Nat.eqb p (j_tid j))) (t_preds t) ->
       init_wait = map j_jid
-                    (filter (fun jb => existsb (fun p => Nat.eqb (j_tid jb) p)
-                                               preds_direct)
-                            (jr ++ map fst jw)) ->
+                    (filter (fun jb => existsb (fun p => Nat.eqb (j_tid jb) p) preds)
+                            (jr1 ++ jr2 ++ map fst jw)) ->
       config_step
-        {| c_running := j :: jr; c_waiting := jw; c_gstate := s_gl; c_tasks := T |}
-        {| c_running := {| j_jid    := max_jid {| c_running := j :: jr;
-                                                   c_waiting := jw;
-                                                   c_gstate  := s_gl;
-                                                   c_tasks   := T |};
-                           j_tid    := tid_j;
-                           j_lstate := s_j;
-                           j_body   := t_body t_new |} :: j :: jr;
-                         (* parent continues with rest of body... *)
-           c_waiting :=
-             ({| j_jid    := max_jid {| c_running := j :: jr;
-                                        c_waiting := jw;
-                                        c_gstate  := s_gl;
-                                        c_tasks   := T |};
-                 j_tid    := tid_j;
-                 j_lstate := s_j;
-                 j_body   := t_body t_new |},
-              {| ws_jobs  := init_wait;
-                 ws_tasks := preds_deferred |})
-             :: jw;
-           c_gstate  := s_gl;
-           c_tasks   := T |}.
+        {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
+           c_tasks := T; c_next := n |}
+        (EFork (j_jid j) (mk_child n t args (merge (j_frame j) (j_lstate j) g)))
+        {| c_running := jr1 ++ {| j_jid := j_jid j; j_tid := j_tid j;
+                                  j_frame := j_frame j; j_lstate := j_lstate j;
+                                  j_body := rest |} :: jr2;
+           c_waiting := (mk_child n t args (merge (j_frame j) (j_lstate j) g),
+                         {| ws_jobs := init_wait; ws_tasks := [] |}) :: jw;
+           c_gstate := g; c_tasks := T; c_next := S n |}.
 
 (* ================================================================= *)
-(** * 8. Multi-step and Complete Execution *)
+(** * 8. Traces *)
 (* ================================================================= *)
 
-(** Multi-step: reflexive-transitive closure of [config_step]. *)
-Inductive config_steps : config -> config -> Prop :=
-  | CS_Refl : forall cfg, config_steps cfg cfg
-  | CS_Step : forall cfg1 cfg2 cfg3,
-      config_step  cfg1 cfg2 ->
-      config_steps cfg2 cfg3 ->
-      config_steps cfg1 cfg3.
+Inductive trace : config -> list event -> config -> Prop :=
+  | TR_Refl : forall cfg, trace cfg [] cfg
+  | TR_Step : forall cfg1 e cfg2 es cfg3,
+      config_step cfg1 e cfg2 -> trace cfg2 es cfg3 -> trace cfg1 (e :: es) cfg3.
 
-(** A configuration is [terminal] when no jobs are running or waiting. *)
 Definition terminal (cfg : config) : Prop :=
   c_running cfg = [] /\ c_waiting cfg = [].
 
-(** A [complete_execution] goes from some initial config to a terminal one. *)
-Definition complete_execution (cfg_init cfg_fin : config) : Prop :=
-  config_steps cfg_init cfg_fin /\ terminal cfg_fin.
+Definition complete_trace (cfg_init : config) (es : list event) (cfg_fin : config) : Prop :=
+  trace cfg_init es cfg_fin /\ terminal cfg_fin.
+
+End Rules.
+
+(** The jobs spawned during a trace, as created. *)
+Fixpoint forked (es : list event) : list job :=
+  match es with
+  | [] => []
+  | EFork _ c :: es' => c :: forked es'
+  | _ :: es' => forked es'
+  end.
+
+(** All jobs of an execution: the initial ones and the spawned ones. *)
+Definition trace_jobs (cfg : config) (es : list event) : list job :=
+  all_jobs cfg ++ forked es.
+
+(** Serializability (the paper's assumption that lock synthesis admits
+    only serializable interleavings), in its simplest form: the local
+    steps of each job are contiguous in the trace. *)
+Definition contiguous (es : list event) : Prop :=
+  forall pre mid post a b,
+    es = pre ++ ELocal a :: mid ++ ELocal a :: post ->
+    In (ELocal b) mid -> b = a.
 
 (* ================================================================= *)
-(** * 9. Synchronization Assumption *)
+(** * 9. Examples *)
 (* ================================================================= *)
 
-(** [sync_assumption G cfg] captures Assumption F.11 from the paper:
-    any two non-ancestor jobs that actually run concurrently do so under
-    a serializable schedule.  We axiomatize this as a predicate so that
-    Stage 5 can cite it without reproving it. *)
-Definition sync_assumption (G : is_global) (cfg_init : config) : Prop :=
-  forall (j1 j2 : job) (cfg : config),
-    config_steps cfg_init cfg ->
-    In j1 (c_running cfg) ->
-    In j2 (c_running cfg) ->
-    j_jid j1 <> j_jid j2 ->
-    (* they are "non-ancestors": neither spawned the other *)
-    (* (full definition deferred — captured as an Axiom for Stage 5) *)
-    True.  (* placeholder; Stage 5 will instantiate with the real condition *)
-
-(* ================================================================= *)
-(** * 11. Examples *)
-(* ================================================================= *)
-
-(** Example 11.1: A terminal configuration satisfies [terminal]. *)
 Example empty_is_terminal :
-  forall s T,
-  terminal {| c_running := []; c_waiting := []; c_gstate := s; c_tasks := T |}.
-Proof.
-  intros s T. unfold terminal. split; reflexivity.
-Qed.
+  forall s T n,
+  terminal {| c_running := []; c_waiting := []; c_gstate := s; c_tasks := T; c_next := n |}.
+Proof. intros. split; reflexivity. Qed.
 
-(** Example 11.2: A single job can terminate via SC_Terminate. *)
-Example single_job_terminates :
-  forall (s_gl : state) (T : task_list) (j : job),
-  j_body j = SKIP ->
-  config_step
-    {| c_running := [j]; c_waiting := []; c_gstate := s_gl; c_tasks := T |}
-    {| c_running := [];  c_waiting := []; c_gstate := s_gl; c_tasks := T |}.
-Proof.
-  intros s_gl T j Hbody.
-  apply SC_Terminate. exact Hbody.
-Qed.
-
-(** Example 11.3: A waiting job with an empty wait set moves to running. *)
-Example finish_wait_example :
-  forall (s_gl : state) (T : task_list) (j : job),
-  config_step
-    {| c_running := []; c_waiting := [(j, empty_wset)];
-       c_gstate := s_gl; c_tasks := T |}
-    {| c_running := [j]; c_waiting := [];
-       c_gstate := s_gl; c_tasks := T |}.
-Proof.
-  intros s_gl T j.
-  apply SC_FinishWait.
-Qed.
-
-(** Example 11.4: A complete execution of one job (wait → run → terminate). *)
+(** A waiting job with an empty wait set runs, and terminates. *)
 Example one_job_complete :
-  forall (s_gl : state) (T : task_list) (j : job),
+  forall spec (s_gl : state) (T : task_list) (j : job) n,
   j_body j = SKIP ->
-  complete_execution
+  complete_trace spec
     {| c_running := []; c_waiting := [(j, empty_wset)];
-       c_gstate := s_gl; c_tasks := T |}
+       c_gstate := s_gl; c_tasks := T; c_next := n |}
+    [EFinish (j_jid j); ETerm (j_jid j)]
     {| c_running := []; c_waiting := [];
-       c_gstate := s_gl; c_tasks := T |}.
+       c_gstate := s_gl; c_tasks := T; c_next := n |}.
 Proof.
-  intros s_gl T j Hbody.
-  unfold complete_execution. split.
-  - apply CS_Step with (cfg2 :=
-      {| c_running := [j]; c_waiting := [];
-         c_gstate := s_gl; c_tasks := T |}).
-    + apply SC_FinishWait.
-    + apply CS_Step with (cfg2 :=
-        {| c_running := []; c_waiting := [];
-           c_gstate := s_gl; c_tasks := T |}).
-      * apply SC_Terminate. exact Hbody.
-      * apply CS_Refl.
-  - unfold terminal. split; reflexivity.
+  intros spec s_gl T j n Hbody. split; [| split; reflexivity].
+  eapply TR_Step.
+  - apply (SC_FinishWait spec [] [] j [] s_gl T n).
+  - eapply TR_Step; [| apply TR_Refl].
+    apply (SC_Terminate spec [] j [] [] s_gl T n). exact Hbody.
 Qed.
-
-(* ================================================================= *)
-(** * 12. What's next: Stage 4 (Linearization.v) *)
-(* ================================================================= *)
-
-(** Stage 4 will define [consistent_linearization H ell]:
-    a total order on the local steps of a complete execution H such that:
-    1. Per-job order is preserved (intra-job constraint).
-    2. Spawned jobs come after their spawning step (forktask constraint).
-    3. Term-dep-eliminated jobs come after the dep-elimination step.
-    4. Comm-dep-eliminated steps impose NO ordering constraint.
-
-    The key lemma (proved by induction on H, using [sync_assumption]):
-      Lemma linearization_exists : forall G cfg_init cfg_fin,
-        complete_execution cfg_init cfg_fin ->
-        sync_assumption G cfg_init ->
-        exists ell, consistent_linearization cfg_init ell.
-
-    The main theorem (Stage 5) follows: the linearized order gives a
-    sequential execution matching the original program [s]. *)

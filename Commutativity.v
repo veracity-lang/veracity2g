@@ -6,15 +6,15 @@
     - Variables are partitioned into "global" (shared across jobs) and "local"
       (private to one NCB execution) by a predicate [is_global].
     - [globally_eq G s1 s2]: s1 and s2 agree on all global variables.
-    - [flat_sound_comm_cond G φ sf sg]: whenever φ holds on the initial states,
-      running sf then sg and running sg then sf leave the global state equal.
-
-    We prove two lemmas about the small-step semantics needed for the example,
-    then prove a concrete soundness result for Ex. 2.1 (different array indices). *)
+    - NCB declarations, σ_l ⊕ σ_gl ([merge]), and running an NCB ([run_ncb]).
+    - Well-formedness (W1)/(W2), conditions over the partitioned state Π.
+    - [sound_comm_cond G φ f g]: Def. Valid.
+    - Decision procedures and the [solve_entry] tactic used by Examples.v. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Bool.Bool.
 From Stdlib Require Import Arith.Arith.
+From Stdlib Require Import ZArith.ZArith.
 From Stdlib Require Import Lists.List.
 From Stdlib Require Import Logic.FunctionalExtensionality.
 From Stdlib Require Import Lia.
@@ -23,17 +23,20 @@ Import ListNotations.
 Require Import Language.
 
 Open Scope string_scope.
+Open Scope Z_scope.
 
 (* ================================================================= *)
 (** * 1. Global/Local State Partition *)
 (* ================================================================= *)
 
-(** A predicate that marks which variables are "global" (shared). *)
+(** A predicate that marks which variable names are "global" (shared).
+    An array is shared or not as a whole: location [l] is shared when
+    its name [base l] is. *)
 Definition is_global := var -> bool.
 
-(** Two states are "globally equal under G" when all G-marked variables agree. *)
+(** Two states are "globally equal under G" when all shared locations agree. *)
 Definition globally_eq (G : is_global) (s1 s2 : state) : Prop :=
-  forall v, G v = true -> s1 v = s2 v.
+  forall l, G (base l) = true -> s1 l = s2 l.
 
 Lemma globally_eq_refl : forall G s, globally_eq G s s.
 Proof. intros G s v _. reflexivity. Qed.
@@ -42,23 +45,6 @@ Lemma globally_eq_sym : forall G s1 s2,
   globally_eq G s1 s2 -> globally_eq G s2 s1.
 Proof. intros G s1 s2 H v Hg. symmetry. apply H. exact Hg. Qed.
 
-(** [st_merge G local global]: for global vars use [global], otherwise use [local].
-    This models σ_f ⊕ σ_gl from the paper. *)
-Definition st_merge (G : is_global) (local global : state) : state :=
-  fun v => if G v then global v else local v.
-
-Lemma st_merge_global : forall G l g v,
-  G v = true -> st_merge G l g v = g v.
-Proof.
-  intros G l g v Hg. unfold st_merge. rewrite Hg. reflexivity.
-Qed.
-
-Lemma st_merge_local : forall G l g v,
-  G v = false -> st_merge G l g v = l v.
-Proof.
-  intros G l g v Hl. unfold st_merge. rewrite Hl. reflexivity.
-Qed.
-
 (* ================================================================= *)
 (** * 2. Update Lemmas *)
 (* ================================================================= *)
@@ -66,14 +52,14 @@ Qed.
 Lemma update_same : forall s x n,
   (x !-> n ; s) x = n.
 Proof.
-  intros s x n. unfold update. rewrite String.eqb_refl. reflexivity.
+  intros s x n. unfold update. rewrite loc_eqb_refl. reflexivity.
 Qed.
 
 Lemma update_neq : forall s x y n,
   y <> x -> (x !-> n ; s) y = s y.
 Proof.
   intros s x y n Hne. unfold update.
-  rewrite <- String.eqb_neq in Hne. rewrite Hne. reflexivity.
+  rewrite <- loc_eqb_neq in Hne. rewrite Hne. reflexivity.
 Qed.
 
 (** Updates to different variables commute. *)
@@ -84,9 +70,9 @@ Proof.
   intros s x y vx vy Hne.
   extensionality v.
   unfold update.
-  destruct (String.eqb v x) eqn:Hvx;
-  destruct (String.eqb v y) eqn:Hvy; try reflexivity.
-  - apply String.eqb_eq in Hvx. apply String.eqb_eq in Hvy.
+  destruct (loc_eqb v x) eqn:Hvx;
+  destruct (loc_eqb v y) eqn:Hvy; try reflexivity.
+  - apply loc_eqb_eq in Hvx. apply loc_eqb_eq in Hvy.
     subst. contradiction.
 Qed.
 
@@ -94,12 +80,7 @@ Qed.
 (** * 3. Reduction Lemmas for Simple Commands *)
 (* ================================================================= *)
 
-(** SKIP has no outgoing steps. *)
-Lemma skip_no_step : forall c' s s',
-  ~ ⟨ SKIP , s ⟩ ↝ ⟨ c' , s' ⟩.
-Proof.
-  intros c' s s' H. inversion H.
-Qed.
+(** ([skip_no_step] is in Language.v.) *)
 
 (** Any multi-step from SKIP to SKIP is the identity on state. *)
 Lemma skip_multi_refl : forall s s',
@@ -136,150 +117,11 @@ Proof.
 Qed.
 
 (* ================================================================= *)
-(** * 4. Sound Commutativity Condition (Def. F.3) *)
-(* ================================================================= *)
-
-(** [flat_sound_comm_cond G φ sf sg] says: whenever φ holds on the initial triple
-    (σ_gl, σ_f, σ_g), running sf then sg and running sg then sf agree on all
-    global variables.
-
-    σ_f and σ_g are the starting local states for each NCB.
-    st_merge G σ_f σ_gl0 gives the combined state for running sf:
-      - global variables come from σ_gl0
-      - local variables come from σ_f
-
-    After sf finishes, the new global state is embedded in s1;
-    st_merge G σ_g s1 gives the combined state for sg, picking up the
-    updated global values from s1.  *)
-Definition flat_sound_comm_cond
-    (G   : is_global)
-    (φ   : state -> state -> state -> bool)
-    (sf  : cmd)
-    (sg  : cmd) : Prop :=
-  forall σ_gl0 σ_f σ_g,
-    φ σ_gl0 σ_f σ_g = true ->
-    forall s1 s2 s1' s2',
-      (* Order 1: sf first, then sg *)
-      ⟨ sf , st_merge G σ_f σ_gl0 ⟩ ↝* ⟨ SKIP , s1  ⟩ ->
-      ⟨ sg , st_merge G σ_g s1    ⟩ ↝* ⟨ SKIP , s2  ⟩ ->
-      (* Order 2: sg first, then sf *)
-      ⟨ sg , st_merge G σ_g σ_gl0 ⟩ ↝* ⟨ SKIP , s1' ⟩ ->
-      ⟨ sf , st_merge G σ_f s1'   ⟩ ↝* ⟨ SKIP , s2' ⟩ ->
-      globally_eq G s2 s2'.
-
-(* ================================================================= *)
-(** * 5. Example: Different Array Indices Commute *)
-(* ================================================================= *)
-
-(** From Ex. 2.1 (paper):  when jobs operate on different array indices
-    i ≠ j, their NCB bodies commute.
-
-    Concrete instance:
-      sf (label f, index 0):  arr0 := arr0 + 4
-      sg (label g, index 1):  arr1 := arr1 - 1
-    These write to disjoint global variables, so they always commute. *)
-
-(** Global variable predicate: arr0 and arr1 are global. *)
-Definition G_arr01 : is_global := fun v =>
-  orb (String.eqb v "arr0") (String.eqb v "arr1").
-
-(** sf body: arr0 := arr0 + 4  (Task 2, index 0) *)
-Definition sf_body : cmd :=
-  CNCB "f" ["i"; "arr"] ("arr0" ::= APlus (AVar "arr0") (ANum 4)).
-
-(** sg body: arr1 := arr1 - 1  (Task 3, index 1) *)
-Definition sg_body : cmd :=
-  CNCB "g" ["i"; "arr"] ("arr1" ::= AMinus (AVar "arr1") (ANum 1)).
-
-(** arr0 and arr1 are distinct. *)
-Lemma arr0_neq_arr1 : "arr0" <> "arr1".
-Proof. discriminate. Qed.
-
-(** Key helper: arr0 is global in G_arr01. *)
-Lemma G_arr0 : G_arr01 "arr0" = true.
-Proof. unfold G_arr01. simpl. reflexivity. Qed.
-
-Lemma G_arr1 : G_arr01 "arr1" = true.
-Proof. unfold G_arr01. simpl. reflexivity. Qed.
-
-(** The soundness proof.  φ = fun _ _ _ => true (always commute).
-    We use the reduction lemmas to pin down s1, s2, s1', s2', then
-    verify globally_eq G_arr01 s2 s2' variable by variable. *)
-Theorem ex21_different_indices_commute :
-  flat_sound_comm_cond G_arr01 (fun _ _ _ => true) sf_body sg_body.
-Proof.
-  unfold flat_sound_comm_cond.
-  intros σ_gl0 σ_f σ_g _ s1 s2 s1' s2' Hf Hgf Hg Hfg.
-
-  (* Determine s1: sf from st_merge G σ_f σ_gl0 *)
-  apply ncb_asgn_reduces_to in Hf.
-  (* Determine s2: sg from st_merge G σ_g s1 *)
-  apply ncb_asgn_reduces_to in Hgf.
-  (* Determine s1': sg from st_merge G σ_g σ_gl0 *)
-  apply ncb_asgn_reduces_to in Hg.
-  (* Determine s2': sf from st_merge G σ_f s1' *)
-  apply ncb_asgn_reduces_to in Hfg.
-
-  (* Substitute concrete states *)
-  subst s1. subst s2. subst s1'. subst s2'.
-  simpl aeval.
-
-  (* Unfold globally_eq: must show agreement on all global vars *)
-  intros v Hgv.
-  unfold G_arr01 in Hgv.
-  apply orb_true_iff in Hgv.
-  destruct Hgv as [H0 | H1].
-
-  - (* Case v = "arr0" *)
-    apply String.eqb_eq in H0. subst v.
-    (* LHS: s2 "arr0" *)
-    rewrite update_neq by exact arr0_neq_arr1.   (* arr1-update doesn't affect arr0 *)
-    rewrite st_merge_global by apply G_arr0.
-    rewrite update_same.
-    rewrite st_merge_global by apply G_arr0.
-    (* RHS: s2' "arr0" *)
-    rewrite update_same.
-    rewrite st_merge_global by apply G_arr0.
-    rewrite update_neq by exact arr0_neq_arr1.   (* arr1-update in s1' doesn't affect arr0 *)
-    rewrite st_merge_global by apply G_arr0.
-    reflexivity.
-
-  - (* Case v = "arr1" *)
-    apply String.eqb_eq in H1. subst v.
-    (* LHS: s2 "arr1" *)
-    rewrite update_same.
-    rewrite st_merge_global by apply G_arr1.
-    rewrite update_neq by (apply not_eq_sym; exact arr0_neq_arr1). (* arr0-update doesn't affect arr1 *)
-    rewrite st_merge_global by apply G_arr1.
-    (* RHS: s2' "arr1" *)
-    rewrite update_neq by (apply not_eq_sym; exact arr0_neq_arr1).
-    rewrite st_merge_global by apply G_arr1.
-    rewrite update_same.
-    rewrite st_merge_global by apply G_arr1.
-    reflexivity.
-Qed.
-
-(* ================================================================= *)
-(** * 6. Connection to test.v's commute_cond *)
-(* ================================================================= *)
-
-(** [test.v] defines [commute_cond c1 c2 p] (big-step, flat state, whole-state equality).
-    [flat_sound_comm_cond] refines this in three ways:
-      (a) small-step semantics (matching the paper's formal model)
-      (b) separate local states σ_f / σ_g for each NCB, combined via st_merge
-      (c) only requires agreement on global variables, not the full state
-
-    The relationship: if [flat_sound_comm_cond G (fun _ _ _ => true) sf sg] holds
-    and G = fun _ => true (all vars global), then the two NCBs commute in the
-    flat-state sense as well. *)
-
-(* ================================================================= *)
 (** * 7. NCB Declarations, Frames, and σ_l ⊕ σ_gl *)
 (* ================================================================= *)
 
-(** Sections 7–13 follow the state partition of Sec. 4 (Def. var-assoc,
-    Def. Valid, and rules W1/W2).  Sections 4–5 above are the earlier flat
-    version, kept until Jobs.v and Linearization.v are ported. *)
+(** These sections follow the state partition of Sec. 4 (Def. var-assoc,
+    Def. Valid, and rules W1/W2). *)
 
 (** An NCB [f⟨x̄⟩{s}] together with the scoping facts that the paper reads
     off the program text (Def. var-assoc):
@@ -289,6 +131,7 @@ Qed.
       [n_locals] — variables declared inside the body
     The language has no declarations, so [n_locals] is listed explicitly.
     Vars_gl is the [is_global] predicate [G] of the pair. *)
+(* BEGIN core:ncb *)
 Record ncb : Type := {
   n_label  : ncb_label;
   n_params : list var;
@@ -302,6 +145,7 @@ Definition ncb_cmd (n : ncb) : cmd := CNCB (n_label n) (n_params n) (n_body n).
 (** The frame: the variables held by the fragment-local state while the
     body runs.  Everything else lives in the shared state. *)
 Definition frame (n : ncb) : list var := n_params n ++ n_inputs n ++ n_locals n.
+(* END core:ncb *)
 
 Definition memb (x : var) (D : list var) : bool := existsb (String.eqb x) D.
 
@@ -332,18 +176,20 @@ Qed.
 
 (** [merge D l g] is σ_l ⊕ σ_gl: the local state takes precedence on the
     frame [D] (parameters shadow outer variables) and the shared state
-    supplies everything else.  Unlike [st_merge], a parameter that names a
-    Vars_gl variable (e.g. a loop index declared in main) reads the
-    instance's snapshot, not the current shared value. *)
+    supplies everything else.  A parameter that names a Vars_gl variable
+    (e.g. a loop index declared in main) reads the instance's snapshot,
+    not the current shared value. *)
+(* BEGIN core:merge *)
 Definition merge (D : list var) (l g : state) : state :=
-  fun v => if memb v D then l v else g v.
+  fun v => if memb (base v) D then l v else g v.
+(* END core:merge *)
 
 (** σ↾D, with 0 outside D. *)
 Definition restrict (D : list var) (s : state) : state :=
-  fun v => if memb v D then s v else 0.
+  fun v => if memb (base v) D then s v else 0.
 
 Definition restrict_gl (G : is_global) (s : state) : state :=
-  fun v => if G v then s v else 0.
+  fun v => if G (base v) then s v else 0.
 
 (* ================================================================= *)
 (** * 8. Running an NCB *)
@@ -354,10 +200,12 @@ Definition restrict_gl (G : is_global) (s : state) : state :=
     The body runs on the merged state s.  Splitting the final state s'
     back up, σ_l' = s'↾frame is discarded, and σ_gl' keeps the old shared
     values on the frame (they were shadowed) and takes s' elsewhere. *)
+(* BEGIN core:run *)
 Definition run_ncb (n : ncb) (σ_l σ_gl σ_gl' : state) : Prop :=
   exists s',
     ⟨ ncb_cmd n , merge (frame n) σ_l σ_gl ⟩ ↝* ⟨ SKIP , s' ⟩ /\
     σ_gl' = merge (frame n) σ_gl s'.
+(* END core:run *)
 
 Lemma ncb_reduces : forall lbl ps body s s',
   ⟨ CNCB lbl ps body , s ⟩ ↝* ⟨ SKIP , s' ⟩ ->
@@ -380,6 +228,7 @@ Qed.
 (** * 9. Well-formedness: (W1) and (W2) *)
 (* ================================================================= *)
 
+(* BEGIN core:wf *)
 (** (W1) parameters are read-only: neither body assigns a parameter of the pair. *)
 Definition W1 (f g : ncb) : Prop :=
   forall x, In x (writes (n_body f) ++ writes (n_body g)) ->
@@ -399,6 +248,7 @@ Definition scoped (G : is_global) (n : ncb) : Prop :=
 
 Definition wf_pair (G : is_global) (f g : ncb) : Prop :=
   W1 f g /\ W2 G f /\ W2 G g /\ scoped G f /\ scoped G g.
+(* END core:wf *)
 
 Lemma W1_left : forall f g, W1 f g ->
   forall x, In x (writes (n_body f)) -> ~ In x (n_params f).
@@ -420,88 +270,127 @@ Lemma ncb_readonly : forall G n σ_l σ_gl s',
   (forall x, In x (writes (n_body n)) -> ~ In x (n_params n)) ->
   W2 G n -> scoped G n ->
   ⟨ ncb_cmd n , merge (frame n) σ_l σ_gl ⟩ ↝* ⟨ SKIP , s' ⟩ ->
-  forall x, In x (n_params n ++ n_inputs n) -> s' x = σ_l x.
+  forall l, In (base l) (n_params n ++ n_inputs n) -> s' l = σ_l l.
 Proof.
-  intros G n σ_l σ_gl s' HW1 HW2 [Hin Hloc] Hrun x Hx.
-  assert (Hm : memb x (frame n) = true).
+  intros G n σ_l σ_gl s' HW1 HW2 [Hin Hloc] Hrun l Hx.
+  assert (Hm : memb (base l) (frame n) = true).
   { apply memb_In. apply frame_params_inputs. exact Hx. }
-  rewrite (multi_step_unwritten _ _ _ _ x Hrun).
+  rewrite (multi_step_unwritten _ _ _ _ l Hrun).
   - unfold merge. rewrite Hm. reflexivity.
   - unfold ncb_cmd. simpl. intros Hw.
     apply in_app_or in Hx as [Hp | Hi].
-    + exact (HW1 x Hw Hp).
-    + destruct (HW2 x Hw) as [Hg | Hl].
-      * rewrite (Hin x Hi) in Hg. discriminate.
-      * exact (Hloc x Hl (in_or_app _ _ _ (or_intror Hi))).
+    + exact (HW1 _ Hw Hp).
+    + destruct (HW2 _ Hw) as [Hg | Hl].
+      * rewrite (Hin _ Hi) in Hg. discriminate.
+      * exact (Hloc _ Hl (in_or_app _ _ _ (or_intror Hi))).
 Qed.
 
 (** Every write that outlives the fragment lands in Vars_gl: outside G,
     the shared state is unchanged. *)
 Lemma ncb_writes_only_global : forall G n σ_l σ_gl σ_gl',
   W2 G n -> run_ncb n σ_l σ_gl σ_gl' ->
-  forall x, G x = false -> σ_gl' x = σ_gl x.
+  forall l, G (base l) = false -> σ_gl' l = σ_gl l.
 Proof.
-  intros G n σ_l σ_gl σ_gl' HW2 [s' [Hrun ->]] x Hg.
-  unfold merge at 1. destruct (memb x (frame n)) eqn:Hm; [reflexivity |].
-  rewrite (multi_step_unwritten _ _ _ _ x Hrun).
+  intros G n σ_l σ_gl σ_gl' HW2 [s' [Hrun ->]] l Hg.
+  unfold merge at 1. destruct (memb (base l) (frame n)) eqn:Hm; [reflexivity |].
+  rewrite (multi_step_unwritten _ _ _ _ l Hrun).
   - unfold merge. rewrite Hm. reflexivity.
   - unfold ncb_cmd. simpl. intros Hw.
-    destruct (HW2 x Hw) as [Hg' | Hl].
+    destruct (HW2 _ Hw) as [Hg' | Hl].
     + rewrite Hg in Hg'. discriminate.
     + apply memb_false in Hm. apply Hm. apply frame_locals. exact Hl.
 Qed.
 
 (* ================================================================= *)
-(** * 10. Commutativity Conditions and the State Triple Π *)
+(** * 10. Commutativity Conditions and the Partitioned State Π *)
 (* ================================================================= *)
 
 (** Variables of a condition, tagged by the component they are associated
     with (Def. var-assoc).  [VF x] is the positional alias a_k of f's
     parameter x = x_k, and [VG y] that of g's parameter y. *)
+(* BEGIN core:cvar *)
 Inductive cvar : Type :=
   | VGl : var -> cvar
   | VF  : var -> cvar
   | VG  : var -> cvar.
+(* END core:cvar *)
 
+(** Condition expressions.  [CEArr a e] is an array read a[e]; the array
+    must be shared ([cexp_ok]), as \code{arr[i]} in Ex. motivation. *)
 Inductive cexp : Type :=
-  | CENum   : nat -> cexp
+  | CENum   : Z -> cexp
   | CEVar   : cvar -> cexp
+  | CEArr   : var -> cexp -> cexp
   | CEPlus  : cexp -> cexp -> cexp
   | CEMinus : cexp -> cexp -> cexp
-  | CEMult  : cexp -> cexp -> cexp.
+  | CEMult  : cexp -> cexp -> cexp
+  | CEDiv   : cexp -> cexp -> cexp
+  | CEMod   : cexp -> cexp -> cexp.
 
 Inductive cond : Type :=
   | CTrue : cond
   | CNot  : cond -> cond
+  | CAnd  : cond -> cond -> cond
   | COr   : cond -> cond -> cond
   | CEq   : cexp -> cexp -> cond
-  | CLe   : cexp -> cexp -> cond.
+  | CLe   : cexp -> cexp -> cond
+  | CLt   : cexp -> cexp -> cond.
 
 (** Def. "Commutativity specification semantics". *)
-Definition cvar_eval (gl sf sg : state) (v : cvar) : nat :=
+Definition cvar_eval (gl sf sg : state) (v : cvar) : Z :=
   match v with
-  | VGl x => gl x
-  | VF x  => sf x
-  | VG x  => sg x
+  | VGl x => gl (LVar x)
+  | VF x  => sf (LVar x)
+  | VG x  => sg (LVar x)
   end.
 
-Fixpoint ceval (gl sf sg : state) (e : cexp) : nat :=
+Fixpoint ceval (gl sf sg : state) (e : cexp) : Z :=
   match e with
   | CENum n       => n
   | CEVar v       => cvar_eval gl sf sg v
+  | CEArr a e1    => gl (LElem a (ceval gl sf sg e1))
   | CEPlus e1 e2  => ceval gl sf sg e1 + ceval gl sf sg e2
   | CEMinus e1 e2 => ceval gl sf sg e1 - ceval gl sf sg e2
   | CEMult e1 e2  => ceval gl sf sg e1 * ceval gl sf sg e2
+  | CEDiv e1 e2   => ceval gl sf sg e1 / ceval gl sf sg e2
+  | CEMod e1 e2   => ceval gl sf sg e1 mod ceval gl sf sg e2
   end.
 
 Fixpoint cond_eval (gl sf sg : state) (φ : cond) : bool :=
   match φ with
   | CTrue     => true
   | CNot p    => negb (cond_eval gl sf sg p)
+  | CAnd p q  => andb (cond_eval gl sf sg p) (cond_eval gl sf sg q)
   | COr p q   => orb (cond_eval gl sf sg p) (cond_eval gl sf sg q)
-  | CEq e1 e2 => Nat.eqb (ceval gl sf sg e1) (ceval gl sf sg e2)
-  | CLe e1 e2 => Nat.leb (ceval gl sf sg e1) (ceval gl sf sg e2)
+  | CEq e1 e2 => Z.eqb (ceval gl sf sg e1) (ceval gl sf sg e2)
+  | CLe e1 e2 => Z.leb (ceval gl sf sg e1) (ceval gl sf sg e2)
+  | CLt e1 e2 => Z.ltb (ceval gl sf sg e1) (ceval gl sf sg e2)
   end.
+
+(** Concrete syntax for conditions, mirroring [ncb_scope]:
+    [Gl x] is a Vars_gl variable, [Fp x] / [Gp x] the alias of f's / g's
+    parameter [x], and [a !! e] the shared array cell a[e]. *)
+Declare Scope cond_scope.
+Delimit Scope cond_scope with cond.
+Bind Scope cond_scope with cond cexp.
+Coercion CENum : Z >-> cexp.
+Definition Gl (x : var) : cexp := CEVar (VGl x).
+Definition Fp (x : var) : cexp := CEVar (VF x).
+Definition Gp (x : var) : cexp := CEVar (VG x).
+Notation "a '+' b"   := (CEPlus a b)  (at level 50, left associativity) : cond_scope.
+Notation "a '-' b"   := (CEMinus a b) (at level 50, left associativity) : cond_scope.
+Notation "a '*' b"   := (CEMult a b)  (at level 40, left associativity) : cond_scope.
+Notation "a '/' b"   := (CEDiv a b)   (at level 40, left associativity) : cond_scope.
+Notation "a 'mod' b" := (CEMod a b)   (at level 40, no associativity) : cond_scope.
+Notation "a '!!' i"  := (CEArr a i)   (at level 1, i at level 0) : cond_scope.
+Notation "a '==' b"  := (CEq a b)        (at level 70, no associativity) : cond_scope.
+Notation "a '!=' b"  := (CNot (CEq a b)) (at level 70, no associativity) : cond_scope.
+Notation "a '<=' b"  := (CLe a b)        (at level 70, no associativity) : cond_scope.
+Notation "a '<' b"   := (CLt a b)        (at level 70, no associativity) : cond_scope.
+Notation "a '>' b"   := (CLt b a)        (at level 70, no associativity) : cond_scope.
+Notation "a '/\' b"  := (CAnd a b) (at level 80, right associativity) : cond_scope.
+Notation "a '\/' b"  := (COr a b)  (at level 85, right associativity) : cond_scope.
+Notation "'~' b"     := (CNot b)   (at level 75, right associativity) : cond_scope.
 
 (** Variable association: VGl names a Vars_gl variable, VF/VG a parameter.
     (φ is ill-formed otherwise.) *)
@@ -516,7 +405,8 @@ Fixpoint cexp_ok (G : is_global) (f g : ncb) (e : cexp) : Prop :=
   match e with
   | CENum _ => True
   | CEVar v => cvar_ok G f g v
-  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 =>
+  | CEArr a e1 => G a = true /\ cexp_ok G f g e1
+  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 =>
       cexp_ok G f g e1 /\ cexp_ok G f g e2
   end.
 
@@ -524,8 +414,8 @@ Fixpoint cond_ok (G : is_global) (f g : ncb) (φ : cond) : Prop :=
   match φ with
   | CTrue => True
   | CNot p => cond_ok G f g p
-  | COr p q => cond_ok G f g p /\ cond_ok G f g q
-  | CEq e1 e2 | CLe e1 e2 => cexp_ok G f g e1 /\ cexp_ok G f g e2
+  | CAnd p q | COr p q => cond_ok G f g p /\ cond_ok G f g q
+  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cexp_ok G f g e1 /\ cexp_ok G f g e2
   end.
 
 (** The state triple
@@ -547,10 +437,11 @@ Lemma ceval_Pi : forall G f g σ σf σg e,
   = ceval σ σf σg e.
 Proof.
   intros G f g σ σf σg e.
-  induction e as [n | v | e1 IH1 e2 IH2 | e1 IH1 e2 IH2 | e1 IH1 e2 IH2];
+  induction e as [n | v | a e IH | e1 IH1 e2 IH2 | e1 IH1 e2 IH2 | e1 IH1 e2 IH2
+                  | e1 IH1 e2 IH2 | e1 IH1 e2 IH2];
     simpl; intros Hok.
   - reflexivity.
-  - destruct v as [x | x | x]; simpl in *; unfold restrict_gl, restrict.
+  - destruct v as [x | x | x]; simpl in *; unfold restrict_gl, restrict; simpl.
     + rewrite Hok. reflexivity.
     + assert (H : memb x (n_params f ++ n_inputs f) = true)
         by (apply memb_In; apply in_or_app; left; exact Hok).
@@ -558,6 +449,10 @@ Proof.
     + assert (H : memb x (n_params g ++ n_inputs g) = true)
         by (apply memb_In; apply in_or_app; left; exact Hok).
       rewrite H. reflexivity.
+  - destruct Hok as [Ha He]. rewrite IH by exact He.
+    unfold restrict_gl. simpl. rewrite Ha. reflexivity.
+  - destruct Hok. rewrite IH1, IH2 by assumption. reflexivity.
+  - destruct Hok. rewrite IH1, IH2 by assumption. reflexivity.
   - destruct Hok. rewrite IH1, IH2 by assumption. reflexivity.
   - destruct Hok. rewrite IH1, IH2 by assumption. reflexivity.
   - destruct Hok. rewrite IH1, IH2 by assumption. reflexivity.
@@ -570,10 +465,13 @@ Lemma cond_holds_Pi : forall G f g σ σf σg φ,
   cond_holds φ (Pi G f g σ σf σg) = cond_eval σ σf σg φ.
 Proof.
   intros G f g σ σf σg φ. unfold Pi, cond_holds.
-  induction φ as [| p IH | p IHp q IHq | e1 e2 | e1 e2]; simpl; intros Hok.
+  induction φ as [| p IH | p IHp q IHq | p IHp q IHq | e1 e2 | e1 e2 | e1 e2];
+    simpl; intros Hok.
   - reflexivity.
   - rewrite IH by exact Hok. reflexivity.
   - destruct Hok. rewrite IHp, IHq by assumption. reflexivity.
+  - destruct Hok. rewrite IHp, IHq by assumption. reflexivity.
+  - destruct Hok. rewrite !ceval_Pi by assumption. reflexivity.
   - destruct Hok. rewrite !ceval_Pi by assumption. reflexivity.
   - destruct Hok. rewrite !ceval_Pi by assumption. reflexivity.
 Qed.
@@ -585,6 +483,7 @@ Qed.
 (** Def. "Valid NCB Commutativity Condition", with σ_gl^0 … σ_gl^2' as in
     the paper.  The fragment-local final states are discarded by
     [run_ncb]; agreement is required on Vars_gl. *)
+(* BEGIN core:valid *)
 Definition sound_comm_cond (G : is_global) (φ : cond) (f g : ncb) : Prop :=
   forall σ_gl0 σ_gl1 σ_gl1' σ_gl2 σ_gl2' σ_f σ_g,
     run_ncb f σ_f σ_gl0  σ_gl1  ->
@@ -593,6 +492,7 @@ Definition sound_comm_cond (G : is_global) (φ : cond) (f g : ncb) : Prop :=
     run_ncb f σ_f σ_gl1' σ_gl2' ->
     cond_eval σ_gl0 σ_f σ_g φ = true ->
     globally_eq G σ_gl2 σ_gl2'.
+(* END core:valid *)
 
 (** Under (W2), agreement on Vars_gl is agreement on the whole shared state:
     nothing outside Vars_gl outlives either fragment.  This is why
@@ -609,7 +509,7 @@ Theorem sound_comm_cond_shared_eq : forall G φ f g,
 Proof.
   intros G φ f g HW2f HW2g Hsound σ_gl0 σ_gl1 σ_gl1' σ_gl2 σ_gl2' σ_f σ_g
          H1 H2 H3 H4 Hφ.
-  extensionality x. destruct (G x) eqn:Hg.
+  extensionality x. destruct (G (base x)) eqn:Hg.
   - exact (Hsound _ _ _ _ _ _ _ H1 H2 H3 H4 Hφ x Hg).
   - rewrite (ncb_writes_only_global G g _ _ _ HW2g H2 x Hg).
     rewrite (ncb_writes_only_global G f _ _ _ HW2f H1 x Hg).
@@ -618,158 +518,230 @@ Proof.
     reflexivity.
 Qed.
 
-(* ================================================================= *)
-(** * 12. Example: Loop Index as a Shadowed Parameter *)
-(* ================================================================= *)
-
-(** Two fragments indexed by a loop variable [i] that is declared in main,
-    so [i] ∈ Vars_gl and is also each fragment's parameter:
-      f⟨i⟩: { arr[i] = arr[i] + 4; }     g⟨i⟩: { arr[i] = arr[i] - 1; }
-    with a two-cell array (out-of-range indices do nothing) and condition
-    f⟨i⟩, g⟨i'⟩ : i != i'.  Subtraction on nat truncates, so the bodies do
-    NOT commute on the same index; the condition is needed.
-
-    Each body reads the snapshot σ_f(i), σ_g(i) through [merge], which is
-    what the condition talks about.  With [st_merge] (global wins) both
-    bodies would read the shared i and the condition would be unsound. *)
-
-Definition idx_body (op : aexp -> aexp) : cmd :=
-  CIf (BEq (AVar "i") (ANum 0)) ("arr0" ::= op (AVar "arr0"))
-      (CIf (BEq (AVar "i") (ANum 1)) ("arr1" ::= op (AVar "arr1")) SKIP).
-
-Definition idx_effect (op : aexp -> aexp) (s : state) : state :=
-  if Nat.eqb (s "i") 0 then ("arr0" !-> aeval s (op (AVar "arr0")) ; s)
-  else if Nat.eqb (s "i") 1 then ("arr1" !-> aeval s (op (AVar "arr1")) ; s)
-  else s.
-
-Lemma idx_run : forall op s s',
-  ⟨ idx_body op , s ⟩ ↝* ⟨ SKIP , s' ⟩ -> s' = idx_effect op s.
-Proof.
-  intros op s s' H. unfold idx_body in H. unfold idx_effect.
-  apply if_reduces in H. cbn [beval aeval] in H.
-  destruct (Nat.eqb (s "i") 0).
-  - apply asgn_reduces_to in H. exact H.
-  - apply if_reduces in H. cbn [beval aeval] in H.
-    destruct (Nat.eqb (s "i") 1).
-    + apply asgn_reduces_to in H. exact H.
-    + apply skip_multi_refl in H. exact H.
-Qed.
-
-Definition plus4  (a : aexp) : aexp := APlus a (ANum 4).
-Definition minus1 (a : aexp) : aexp := AMinus a (ANum 1).
-
-Definition ex_f : ncb := {|
-  n_label := "f"; n_params := ["i"]; n_inputs := []; n_locals := [];
-  n_body := idx_body plus4 |}.
-
-Definition ex_g : ncb := {|
-  n_label := "g"; n_params := ["i"]; n_inputs := []; n_locals := [];
-  n_body := idx_body minus1 |}.
-
-Definition G_ex : is_global := fun v =>
-  orb (String.eqb v "i") (orb (String.eqb v "arr0") (String.eqb v "arr1")).
-
-(** f⟨i⟩, g⟨i'⟩ : i != i' *)
-Definition φ_ex : cond := CNot (CEq (CEVar (VF "i")) (CEVar (VG "i"))).
-
-Lemma G_ex_cases : forall v, G_ex v = true -> v = "i" \/ v = "arr0" \/ v = "arr1".
-Proof.
-  intros v Hv. unfold G_ex in Hv.
-  repeat rewrite orb_true_iff in Hv. repeat rewrite String.eqb_eq in Hv. exact Hv.
-Qed.
-
-Lemma ex_wf : wf_pair G_ex ex_f ex_g.
-Proof.
-  unfold wf_pair, W1, W2, scoped.
-  repeat split; intros x Hx; cbn in Hx; try contradiction.
-  - intros Hp. cbn in Hp. intuition (subst; discriminate).
-  - left. intuition (subst; reflexivity).
-  - left. intuition (subst; reflexivity).
-Qed.
-
-Lemma φ_ex_ok : cond_ok G_ex ex_f ex_g φ_ex.
-Proof. cbn. split; left; reflexivity. Qed.
-
-Theorem ex_sound : sound_comm_cond G_ex φ_ex ex_f ex_g.
-Proof.
-  intros σ0 σ1 σ1' σ2 σ2' σf σg
-         [s1 [R1 ->]] [s2 [R2 ->]] [s3 [R3 ->]] [s4 [R4 ->]] Hφ.
-  apply ncb_reduces, idx_run in R1. subst s1.
-  apply ncb_reduces, idx_run in R2. subst s2.
-  apply ncb_reduces, idx_run in R3. subst s3.
-  apply ncb_reduces, idx_run in R4. subst s4.
-  cbn in Hφ. apply negb_true_iff, Nat.eqb_neq in Hφ.
-  intros v Hv.
-  destruct (G_ex_cases v Hv) as [-> | [-> | ->]];
-    unfold merge, frame, memb, idx_effect, update, plus4, minus1; cbn;
-    destruct (Nat.eqb (σf "i") 0) eqn:F0; destruct (Nat.eqb (σf "i") 1) eqn:F1;
-    destruct (Nat.eqb (σg "i") 0) eqn:G0; destruct (Nat.eqb (σg "i") 1) eqn:G1;
-    cbn;
-    repeat match goal with
-           | H : Nat.eqb _ _ = true  |- _ => apply Nat.eqb_eq in H
-           | H : Nat.eqb _ _ = false |- _ => apply Nat.eqb_neq in H
-           end;
-    try reflexivity; lia.
-Qed.
 
 (* ================================================================= *)
-(** * 13. Why (W2) Is Needed *)
+(** * 12. Checking Specification Entries *)
 (* ================================================================= *)
 
-(** The paper's counterexample: { int k; g:{ k = arr[0]; } use(k); } with
-    f:{ arr[0] = arr[0] + 1; }.  [k] is declared between the common scope
-    and g, so it is neither in Vars_gl nor local to g's body.  Def. Valid
-    accepts [true] (it only compares Vars_gl), yet the final [k] depends on
-    the order.  (W2) rejects g. *)
+(** A specification entry f⟨x̄⟩, g⟨ȳ⟩ : φ is valid when the pair is
+    well-formed (Def. well-formed), φ is well-associated (Def. var-assoc),
+    and φ is a sound commutativity condition (Def. Valid).  Examples.v
+    proves this for the paper's examples. *)
+(* BEGIN core:entry *)
+Definition valid_entry (G : is_global) (φ : cond) (f g : ncb) : Prop :=
+  wf_pair G f g /\ cond_ok G f g φ /\ sound_comm_cond G φ f g.
 
-Definition G_k : is_global := fun v => String.eqb v "arr0".
+(** Vars_gl given as a list of names. *)
+Definition globals (xs : list var) : is_global := fun x => memb x xs.
+(* END core:entry *)
 
-Definition k_f : ncb := {|
-  n_label := "f"; n_params := []; n_inputs := []; n_locals := [];
-  n_body := "arr0" ::= APlus (AVar "arr0") (ANum 1) |}.
+(** Decision procedures for the syntactic conditions. *)
+Definition W1b (f g : ncb) : bool :=
+  forallb (fun x => negb (memb x (n_params f ++ n_params g)))
+          (writes (n_body f) ++ writes (n_body g)).
 
-Definition k_g : ncb := {|
-  n_label := "g"; n_params := []; n_inputs := []; n_locals := [];
-  n_body := "k" ::= AVar "arr0" |}.
+Definition W2b (G : is_global) (n : ncb) : bool :=
+  forallb (fun x => G x || memb x (n_locals n)) (writes (n_body n)).
 
-Theorem k_accepted : sound_comm_cond G_k CTrue k_f k_g.
+Definition scopedb (G : is_global) (n : ncb) : bool :=
+  forallb (fun x => negb (G x)) (n_inputs n) &&
+  forallb (fun x => negb (memb x (n_params n ++ n_inputs n))) (n_locals n).
+
+Definition wf_pairb (G : is_global) (f g : ncb) : bool :=
+  W1b f g && W2b G f && W2b G g && scopedb G f && scopedb G g.
+
+Lemma W2b_sound : forall G n, W2b G n = true -> W2 G n.
 Proof.
-  intros σ0 σ1 σ1' σ2 σ2' σf σg
-         [s1 [R1 ->]] [s2 [R2 ->]] [s3 [R3 ->]] [s4 [R4 ->]] _.
-  apply ncb_reduces, asgn_reduces_to in R1, R2, R3, R4. subst.
-  intros v Hv. unfold G_k in Hv. apply String.eqb_eq in Hv. subst v.
-  unfold merge, frame, memb, update. cbn. reflexivity.
+  intros G n H x Hx. unfold W2b in H. rewrite forallb_forall in H.
+  apply H in Hx. apply orb_true_iff in Hx as [Hg | Hl]; [left; exact Hg |].
+  right. apply memb_In. exact Hl.
 Qed.
 
-Lemma k_not_W2 : ~ W2 G_k k_g.
+Lemma scopedb_sound : forall G n, scopedb G n = true -> scoped G n.
 Proof.
-  intros H. destruct (H "k") as [Hg | Hl]; cbn in *; auto; discriminate.
+  intros G n H. unfold scopedb in H. apply andb_true_iff in H as [H1 H2].
+  rewrite forallb_forall in H1, H2. split.
+  - intros x Hx. apply H1 in Hx. apply negb_true_iff in Hx. exact Hx.
+  - intros x Hx. apply H2 in Hx. apply negb_true_iff, memb_false in Hx. exact Hx.
 Qed.
 
-Example k_order_matters :
-  exists σ1 σ2 σ1' σ2',
-    run_ncb k_f empty_state empty_state σ1 /\
-    run_ncb k_g empty_state σ1 σ2 /\
-    run_ncb k_g empty_state empty_state σ1' /\
-    run_ncb k_f empty_state σ1' σ2' /\
-    σ2 "k" <> σ2' "k".
+Lemma wf_pairb_sound : forall G f g, wf_pairb G f g = true -> wf_pair G f g.
 Proof.
-  do 4 eexists.
-  split; [| split; [| split; [| split]]].
-  1-4: eexists; split;
-       [ eapply MS_Step; [apply S_NCB |];
-         eapply MS_Step; [apply S_Asgn |]; apply MS_Refl
-       | reflexivity ].
-  unfold merge, frame, memb, update. cbn. discriminate.
+  intros G f g H. unfold wf_pairb in H.
+  repeat rewrite andb_true_iff in H. destruct H as [[[[H1 H2] H3] H4] H5].
+  split; [| split; [apply W2b_sound; exact H2 |
+           split; [apply W2b_sound; exact H3 |
+           split; apply scopedb_sound; assumption]]].
+  intros x Hw. unfold W1b in H1. rewrite forallb_forall in H1.
+  apply H1 in Hw. apply negb_true_iff, memb_false in Hw. exact Hw.
 Qed.
 
-(* ================================================================= *)
-(** * 14. What's next: Stage 3 (Jobs.v) *)
-(* ================================================================= *)
+Definition cvar_okb (G : is_global) (f g : ncb) (v : cvar) : bool :=
+  match v with
+  | VGl x => G x
+  | VF x  => memb x (n_params f)
+  | VG x  => memb x (n_params g)
+  end.
 
-(** Jobs.v and Linearization.v still use [st_merge] and
-    [flat_sound_comm_cond] (§§4–5).  Porting them means: jobs carry their
-    NCB, SC_Local splits the merged state with [merge (frame n)] as in
-    [run_ncb], SC_ForkTask snapshots x̄ ∪ In_f, and SC_DepElim evaluates the
-    specification's φ on Π(gstate, σ_l, σ_l') against the job's original NCB,
-    using [ncb_readonly] to justify doing so after the job has started. *)
+Fixpoint cexp_okb (G : is_global) (f g : ncb) (e : cexp) : bool :=
+  match e with
+  | CENum _ => true
+  | CEVar v => cvar_okb G f g v
+  | CEArr a e1 => G a && cexp_okb G f g e1
+  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 =>
+      cexp_okb G f g e1 && cexp_okb G f g e2
+  end.
+
+Fixpoint cond_okb (G : is_global) (f g : ncb) (φ : cond) : bool :=
+  match φ with
+  | CTrue => true
+  | CNot p => cond_okb G f g p
+  | CAnd p q | COr p q => cond_okb G f g p && cond_okb G f g q
+  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cexp_okb G f g e1 && cexp_okb G f g e2
+  end.
+
+Lemma cexp_okb_sound : forall G f g e, cexp_okb G f g e = true -> cexp_ok G f g e.
+Proof.
+  intros G f g e. induction e; simpl; intros H;
+    repeat rewrite andb_true_iff in H; try tauto.
+  destruct c; simpl in *; try exact H; apply memb_In; exact H.
+Qed.
+
+Lemma cond_okb_sound : forall G f g φ, cond_okb G f g φ = true -> cond_ok G f g φ.
+Proof.
+  intros G f g φ. induction φ; simpl; intros H;
+    repeat rewrite andb_true_iff in H; try tauto;
+    destruct H; split; apply cexp_okb_sound; assumption.
+Qed.
+
+(** A loop-free body's run is determined by [exec]. *)
+Lemma run_ncb_lf : forall n σl σg σg',
+  loop_free (n_body n) = true -> run_ncb n σl σg σg' ->
+  σg' = merge (frame n) σg (exec (n_body n) (merge (frame n) σl σg)).
+Proof.
+  intros n σl σg σg' Hlf [s' [R ->]]. apply ncb_reduces in R.
+  rewrite (run_loop_free _ _ _ Hlf R). reflexivity.
+Qed.
+
+(** [run_ncb] from a concrete computation: loop-free code via [exec], code
+    with loops via the fuel-bounded [run]. *)
+Lemma run_ncb_exec : forall n σl σg,
+  loop_free (n_body n) = true ->
+  run_ncb n σl σg (merge (frame n) σg (exec (n_body n) (merge (frame n) σl σg))).
+Proof.
+  intros n σl σg Hlf. exists (exec (n_body n) (merge (frame n) σl σg)). split.
+  - eapply MS_Step; [apply S_NCB | apply exec_correct; exact Hlf].
+  - reflexivity.
+Qed.
+
+Definition run_res (fuel : nat) (c : cmd) (s : state) : state :=
+  match run fuel c s with Some s' => s' | None => s end.
+
+(** [terminates] is checked by computation ([vm_compute]) without reading
+    back the final state. *)
+Definition terminates (fuel : nat) (c : cmd) (s : state) : bool :=
+  match run fuel c s with Some _ => true | None => false end.
+
+Lemma run_ncb_run : forall fuel n σl σg,
+  terminates fuel (n_body n) (merge (frame n) σl σg) = true ->
+  run_ncb n σl σg (merge (frame n) σg (run_res fuel (n_body n) (merge (frame n) σl σg))).
+Proof.
+  intros fuel n σl σg H. unfold run_res, terminates in *.
+  destruct (run fuel (n_body n) (merge (frame n) σl σg)) as [s' |] eqn:E;
+    [| discriminate].
+  exists s'. split; [| reflexivity].
+  eapply MS_Step; [apply S_NCB | apply run_sound with fuel; exact E].
+Qed.
+
+(** A pair that commutes unconditionally commutes under any condition. *)
+Lemma sound_true_weaken : forall G φ f g,
+  sound_comm_cond G CTrue f g -> sound_comm_cond G φ f g.
+Proof.
+  intros G φ f g H σ0 σ1 σ1' σ2 σ2' σf σg H1 H2 H3 H4 _.
+  exact (H σ0 σ1 σ1' σ2 σ2' σf σg H1 H2 H3 H4 eq_refl).
+Qed.
+
+(** Proof automation for [sound_comm_cond] on loop-free bodies:
+    compute the four final shared states with [exec], then compare them
+    location by location, splitting on every comparison that occurs. *)
+Ltac bool_hyps :=
+  repeat match goal with
+  | H : (_ || _)%bool = true |- _ => apply orb_true_iff in H; destruct H as [H | H]
+  | H : (_ && _)%bool = true |- _ => let H' := fresh H in
+                                     apply andb_true_iff in H; destruct H as [H' H]
+  | H : (_ || _)%bool = false |- _ => let H' := fresh H in
+                                      apply orb_false_iff in H; destruct H as [H' H]
+  | H : (_ && _)%bool = false |- _ => apply andb_false_iff in H; destruct H as [H | H]
+  | H : negb _ = true |- _ => apply negb_true_iff in H
+  | H : negb _ = false |- _ => apply negb_false_iff in H
+  | H : Z.eqb _ _ = true |- _ => apply Z.eqb_eq in H
+  | H : Z.eqb _ _ = false |- _ => apply Z.eqb_neq in H
+  | H : Z.ltb _ _ = true |- _ => apply Z.ltb_lt in H
+  | H : Z.ltb _ _ = false |- _ => apply Z.ltb_ge in H
+  | H : Z.leb _ _ = true |- _ => apply Z.leb_le in H
+  | H : Z.leb _ _ = false |- _ => apply Z.leb_gt in H
+  end.
+
+Ltac simpl_state :=
+  cbn -[Z.add Z.sub Z.mul Z.div Z.modulo Z.eqb Z.ltb Z.leb] in *;
+  unfold update, merge in *;
+  cbn -[Z.add Z.sub Z.mul Z.div Z.modulo Z.eqb Z.ltb Z.leb] in *.
+
+(** Split on an innermost comparison (one whose operands contain no
+    conditional), so that no comparison is left behind in a hypothesis. *)
+Ltac no_if t := lazymatch t with context [if _ then _ else _] => fail | _ => idtac end.
+
+Ltac split_cmp :=
+  match goal with
+  | |- context [Z.eqb ?a ?b] => no_if a; no_if b; destruct (Z.eqb_spec a b)
+  | |- context [Z.ltb ?a ?b] => no_if a; no_if b; destruct (Z.ltb_spec a b)
+  | |- context [Z.leb ?a ?b] => no_if a; no_if b; destruct (Z.leb_spec a b)
+  end.
+
+(** Squares are non-negative (for x*x in Ex. motivation). *)
+Ltac add_squares :=
+  repeat match goal with
+  | |- context [?c * ?c] =>
+      lazymatch goal with
+      | _ : 0 <= c * c |- _ => fail
+      | _ => assert (0 <= c * c) by nia
+      end
+  | _ : context [?c * ?c] |- _ =>
+      lazymatch goal with
+      | _ : 0 <= c * c |- _ => fail
+      | _ => assert (0 <= c * c) by nia
+      end
+  end.
+
+(** Rewrite with equations between integer terms (e.g. i_f = i_g after
+    a split), so that equal array indices become syntactically equal. *)
+Ltac rewrite_eqs :=
+  repeat match goal with
+  | H : @eq Z ?a ?b |- _ => progress (rewrite H in *)
+  end.
+
+Ltac finish_arith :=
+  try reflexivity; rewrite_eqs; try reflexivity; try congruence; add_squares;
+  first [ lia | nia | (Z.div_mod_to_equations; nia) ].
+
+Ltac solve_comm :=
+  let R1 := fresh "R" in let R2 := fresh "R" in
+  let R3 := fresh "R" in let R4 := fresh "R" in
+  let Hphi := fresh "Hphi" in let l := fresh "l" in let Hl := fresh "Hl" in
+  intros ? ? ? ? ? ? ? R1 R2 R3 R4 Hphi;
+  apply run_ncb_lf in R1; [| reflexivity];
+  apply run_ncb_lf in R2; [| reflexivity];
+  apply run_ncb_lf in R3; [| reflexivity];
+  apply run_ncb_lf in R4; [| reflexivity];
+  subst;
+  intros l Hl; unfold globals in Hl; apply memb_In in Hl;
+  destruct l as [? | ? ?]; cbn [base In] in Hl;
+  repeat (destruct Hl as [Hl | Hl]; [subst |]); try contradiction;
+  simpl_state; bool_hyps; subst;
+  repeat (split_cmp; simpl_state; subst);
+  finish_arith.
+
+Ltac solve_entry :=
+  split; [apply wf_pairb_sound; reflexivity |];
+  split; [apply cond_okb_sound; reflexivity |];
+  solve_comm.
