@@ -51,7 +51,7 @@ for f in ["Commutativity.v", "Examples.v", "JobGen.v"]:
 
 CORE = [
     ("core:ncb", r"An NCB declaration $\nblock{f}\langle\bar{x}\rangle:\{s_\nblock{f}\}$, with the scoping facts read off the program text: parameters, the variables $In_\nblock{f}$ (empty in the paper body), and body locals. The frame is held by the fragment-local state."),
-    ("core:merge", r"$\sigma_l \oplus \sigma_{gl}$ (Def.~\ref{def:oplus}): the local state wins on the frame. Locations are scalar variables and array cells; an array is local or shared as a whole."),
+    ("core:merge", r"$\sigma_l \oplus \sigma_{gl}$ (Sec.~\ref{sec:prelim}): the local state wins on the frame. Locations are scalar variables and array cells; an array is local or shared as a whole."),
     ("core:run", r"$\langle s, \sigma_l \oplus \sigma_{gl}\rangle \leadsto^* \langle \sskip, \sigma_l' \oplus \sigma_{gl}'\rangle$, discarding $\sigma_l'$."),
     ("core:wf", r"Well-formedness (Def.~\ref{def:well-formed})."),
     ("core:cvar", r"Variables of a condition, associated with $gl$, $\nblock{f}$, or $\nblock{g}$ (Def.~\ref{def:var-assoc}). In the examples, \texttt{Gl x}, \texttt{Fp x}, \texttt{Gp x} abbreviate \texttt{CEVar (VGl x)}, \texttt{CEVar (VF x)}, \texttt{CEVar (VG x)}."),
