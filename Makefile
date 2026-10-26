@@ -5,7 +5,7 @@ ROCQLIB  ?= /Applications/Rocq-Platform~9.0~2025.08.app/Contents/Resources/lib/c
 COQC     ?= ROCQLIB=$(ROCQLIB) $(ROCQ_BIN)/coqc
 COQDEP   ?= ROCQLIB=$(ROCQLIB) $(ROCQ_BIN)/coqdep
 
-VFILES := Language.v Commutativity.v Examples.v Jobs.v Linearization.v Correctness.v JobGen.v
+VFILES := Language.v Commutativity.v Examples.v Jobs.v Linearization.v Correctness.v JobGen.v Counterexample.v Stability.v Overtake.v Counterexample2.v Canonical.v ProgramOrder.v
 VOFILES := $(VFILES:.v=.vo)
 
 .PHONY: all clean appendix
@@ -34,6 +34,24 @@ Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo L
 	$(COQC) $<
 
 JobGen.vo: JobGen.v Language.vo Commutativity.vo Jobs.vo Examples.vo
+	$(COQC) $<
+
+Counterexample.vo: Counterexample.v Language.vo Commutativity.vo Jobs.vo Linearization.vo
+	$(COQC) $<
+
+Stability.vo: Stability.v Language.vo Commutativity.vo Examples.vo
+	$(COQC) $<
+
+Overtake.vo: Overtake.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Examples.vo Stability.vo
+	$(COQC) $<
+
+Counterexample2.vo: Counterexample2.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Counterexample.vo
+	$(COQC) $<
+
+Canonical.vo: Canonical.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo
+	$(COQC) $<
+
+ProgramOrder.vo: ProgramOrder.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo
 	$(COQC) $<
 
 # The paper appendix listing the mechanized examples (../popl27/rocq-examples.tex).

@@ -76,32 +76,49 @@ Qed.
 
 (** Proved (no axioms beyond functional extensionality):
 
-    Language.v      semantics, determinism, evaluators, [strip].
-    Commutativity.v σ_l ⊕ σ_gl, [run_ncb], W1/W2, Π, Def. Valid
-                    ([sound_comm_cond]), the [solve_entry] tactic.
-    Examples.v      every example of the paper; Fig. psdswp is unsound
-                    as written and sound once q is local to f.
-    Jobs.v          the six scheduler rules over labeled traces; local
-                    steps run on σ_l ⊕ σ_gl; DepElim evaluates the
-                    specification on the waiting and the existing job.
-    Linearization.v Part B ([linearization]) and the swap step
-                    ([two_job_comm]).
-    JobGen.v        ReconstructAST and Part A ([faithful]).
+    Language.v       semantics, determinism, evaluators, [strip].
+    Commutativity.v  σ_l ⊕ σ_gl, [run_ncb], W1/W2, Def. Valid
+                     ([sound_comm_cond]), the [solve_entry] tactic.
+    Examples.v       every example of the paper; Fig. psdswp is unsound
+                     as written and sound once q is local to f.
+    Jobs.v           the six scheduler rules over labeled traces; local
+                     steps run on σ_l ⊕ σ_gl; DepElim lets a waiting job
+                     overtake a job only while that job is still waiting,
+                     and only if it is unordered with every job already
+                     overtaken; the job's first local step re-checks
+                     this in the current state, over the closure of the
+                     overtaken jobs (what they still wait for or have
+                     overtaken).
+    Linearization.v  Part B ([linearization]) and the swap step
+                     ([two_job_comm]).
+    Counterexample.v without the unordered premise, a job overtaking two
+                     jobs with a sound entry ends in a state program order
+                     does not produce.
+    Counterexample2.v even with it (and the re-check, a sound dependence
+                     analysis, valid and stable entries), a job that the
+                     overtaking job does not depend on can run in between
+                     and change the overtaken jobs' own condition; the
+                     closure rule (Jobs.v, [still_ok]) excludes this.
+    Stability.v      stable conditions ([stable3]); Ex. motivation is
+                     stable and valid in both orientations.
+    Overtake.v       a job overtaking several pairwise unordered jobs with
+                     stable conditions ([overtake], [ncb_overtake]).
+    JobGen.v         ReconstructAST and Part A ([faithful]).
 
-    Remaining for Part C (the end-to-end theorem: a complete serializable
-    execution of buildJobGenProg(s) ends, on Vars_gl, where s does):
-    1. Order: [linearization] should also return an order that respects
-       termination dependences (block order already does).
-    2. Where φ was evaluated: DepElim checks φ when it drops the
-       dependence, but the swap needs φ immediately before the pair in
-       the serial order.  This needs a design decision in the paper
-       (e.g. φ's shared reads counted as reads of the waiting job).
-    3. Dependence soundness: two jobs with no dependence edge touch
-       disjoint locations (an assumption about the PDG_C analysis).
-    4. Bubble sort to the canonical (spawn) order, by 1-3 and
-       [two_job_comm].
-    5. Canonical order = sequential run of the inlined program, then
-       [faithful].  Arguments are passed by value, so a non-NCB task that
-       writes a passed variable (e.g. Task1's i = i + 1) leaves the shared
-       copy unchanged; the end-to-end statement must exclude such
-       variables or compare only variables live after the program. *)
+    Canonical.v      sorting a linearization into program order, given
+                     the facts at each job's first step ([sort_correct]).
+    ProgramOrder.v   Part C up to program order ([program_order],
+                     [program_order_ncb]): a complete serializable
+                     execution ends where running its jobs one at a time
+                     in program order does.  Assumed: the wait sets are
+                     complete ([waits_complete]); independent jobs commute
+                     and do not change each other's conditions (soundness
+                     of the dependence analysis); each job terminates.
+                     Def. Valid and stability are the static checks.
+
+    Remaining: program order = sequential run of the inlined program, then
+    [faithful] (Part A).  A parent's code runs on both sides of its
+    children in program order, while its job runs as one block.
+    Arguments are passed by value, so a non-NCB task that writes a passed
+    variable (e.g. Task1's i = i + 1) leaves the shared copy unchanged;
+    the statement excludes such variables. *)

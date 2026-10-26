@@ -46,7 +46,7 @@ def listing(code):
 
 
 R = {}
-for f in ["Commutativity.v", "Examples.v", "JobGen.v"]:
+for f in ["Commutativity.v", "Examples.v", "JobGen.v", "Stability.v"]:
     R.update(regions(f))
 
 CORE = [
@@ -57,6 +57,7 @@ CORE = [
     ("core:cvar", r"Variables of a condition, associated with $gl$, $\nblock{f}$, or $\nblock{g}$ (Def.~\ref{def:var-assoc}). In the examples, \texttt{Gl x}, \texttt{Fp x}, \texttt{Gp x} abbreviate \texttt{CEVar (VGl x)}, \texttt{CEVar (VF x)}, \texttt{CEVar (VG x)}."),
     ("core:valid", r"Def.~\ref{Valid NCB Commutativity Condition}."),
     ("core:entry", r"A valid specification entry: well-formed, well-associated, and sound."),
+    ("core:stable", r"Stable conditions (Def.~\ref{def:stable}). \texttt{x}, \texttt{a}, \texttt{b} are $\nblock{h}$, $\nblock{f}$, $\nblock{g}$, and \texttt{$\varphi$ba} is $\varphi^{\nblock{g}}_{\nblock{f}}$, evaluated with $\nblock{g}$'s state first."),
 ]
 
 EXAMPLES = [
@@ -69,6 +70,7 @@ EXAMPLES = [
     ("example:scopes", r"Fig.~\ref{fig:scopes}."),
     ("example:scopesgen", r"Fig.~\ref{fig:scopes-gen}, with $In_\nblock{f}$ and $In_\nblock{g}$."),
     ("example:k", r"Why (W2) is needed (Apx.~\ref{apx:in-vars})."),
+    ("example:stable", r"Ex.~\ref{ex:motivation} is valid in both orientations and stable: all eight triples of $\nblock{f}$ and $\nblock{g}$ (Def.~\ref{def:stable}). \texttt{cond\_swap} exchanges the roles of the two NCBs in a condition."),
     ("example:pq", r"Fig.~\ref{fig:psdswp} (Apx.~\ref{apx:model}). The mechanization shows that the entry is \emph{not} sound as written, because \code{q} is declared outside $\nblock{f}$ and written by both instances. Declaring \code{q} inside $\nblock{f}$ makes the instances commute for all rows."),
 ]
 

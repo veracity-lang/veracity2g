@@ -97,14 +97,20 @@ Definition empty_wset : wset := {| ws_jobs := []; ws_tasks := [] |}.
 (** * 4. Configuration *)
 (* ================================================================= *)
 
-(** (J^R, J^W, σ_gl, T), and [c_next], the next fresh job id. *)
+(** (J^R, J^W, σ_gl, T), [c_next], the next fresh job id, and [c_over],
+    the jobs each job has overtaken (dropped by its condition rather than
+    by termination) and not yet re-checked at its first local step. *)
 Record config : Type := {
   c_running : list job;
   c_waiting : list (job * wset);
   c_gstate  : state;
   c_tasks   : task_list;
-  c_next    : job_id
+  c_next    : job_id;
+  c_over    : job_id -> list job_id
 }.
+
+Definition upd_over (ov : job_id -> list job_id) (k : job_id) (v : list job_id) :=
+  fun k' => if Nat.eqb k' k then v else ov k'.
 
 Definition all_jobs (cfg : config) : list job :=
   c_running cfg ++ map fst (c_waiting cfg).
@@ -172,95 +178,170 @@ Inductive event : Type :=
   | EFinish   : job_id -> event
   | EFork     : job_id -> job -> event.   (* parent id, new job *)
 
+(** What the scheduler is given.
+    [sp_cond t t'] — the condition φ under which a job of task t may
+      proceed past a job of task t' (the specification entry, oriented
+      with t's state first).  Its soundness (Def. Valid) and stability
+      (Stability.v) are checked statically; the runtime only evaluates it.
+    [sp_dep j j'] — whether the dependence analysis relates the two jobs;
+      [false] means they access disjoint data (an assumption, "sound PDG"). *)
+Record sched_spec : Type := {
+  sp_cond : task_id -> task_id -> option cond;
+  sp_dep  : job -> job -> bool
+}.
+
+(** Two jobs a waiting job has overtaken must be unordered with respect to
+    each other: independent, or with their own condition holding in both
+    orientations (Counterexample.v shows why). *)
+Definition unordered (spec : sched_spec) (g : state) (j1 j2 : job) : Prop :=
+  (sp_dep spec j1 j2 = false /\ sp_dep spec j2 j1 = false) \/
+  (exists φ12 φ21,
+     sp_cond spec (j_tid j1) (j_tid j2) = Some φ12 /\
+     cond_eval g (j_lstate j1) (j_lstate j2) φ12 = true /\
+     sp_cond spec (j_tid j2) (j_tid j1) = Some φ21 /\
+     cond_eval g (j_lstate j2) (j_lstate j1) φ21 = true).
+
 Section Rules.
 
-(** The commutativity specification, by task: [spec t t'] is the
-    condition φ under which a job of task t may proceed past a job of
-    task t'.  Its soundness (Def. Valid) is checked statically
-    (Examples.v); the runtime only evaluates it. *)
-Variable spec : task_id -> task_id -> option cond.
+Variable spec : sched_spec.
+
+(** The jobs a job w runs ahead of: those it overtook, and, closing
+    under dependences, every job they still wait for or have themselves
+    overtaken.  [others] are the other jobs of the configuration, [jw]
+    the waiting ones with their wait sets. *)
+Inductive in_closure (ov : job_id -> list job_id) (jw : list (job * wset))
+                     (others : list job) (w : job) : job -> Prop :=
+  | cl_over : forall j, In j others -> In (j_jid j) (ov (j_jid w)) ->
+      in_closure ov jw others w j
+  | cl_wait : forall m wm j, in_closure ov jw others w m -> In (m, wm) jw ->
+      In j others -> In (j_jid j) (ws_jobs wm) -> in_closure ov jw others w j
+  | cl_trans : forall m j, in_closure ov jw others w m ->
+      In j others -> In (j_jid j) (ov (j_jid m)) -> in_closure ov jw others w j.
+
+(** Overtaking is still justified for job j in shared state g: its
+    condition holds for each job it overtook that still exists, the jobs
+    of its closure are pairwise unordered, and none of them is still
+    waiting for a task whose jobs may not exist yet. *)
+Definition still_ok (g : state) (j : job) (others : list job) (jw : list (job * wset))
+                    (ov : job_id -> list job_id) : Prop :=
+  (forall j2, In j2 others -> In (j_jid j2) (ov (j_jid j)) ->
+     exists φ, sp_cond spec (j_tid j) (j_tid j2) = Some φ /\
+               cond_eval g (j_lstate j) (j_lstate j2) φ = true) /\
+  (forall j1 j2, in_closure ov jw others j j1 -> in_closure ov jw others j j2 ->
+     j_jid j1 <> j_jid j2 -> unordered spec g j1 j2) /\
+  (forall m wm, in_closure ov jw others j m -> In (m, wm) jw -> ws_tasks wm = []).
+
+Lemma closure_nil : forall ov jw others w j,
+  ov (j_jid w) = [] -> ~ in_closure ov jw others w j.
+Proof.
+  intros ov jw others w j H Hc.
+  induction Hc as [j0 _ Hj | m wm j0 _ IH _ _ _ | m j0 _ IH _ _];
+    [rewrite H in Hj; exact Hj | exact IH | exact IH].
+Qed.
+
+(** A job that overtook nothing needs no re-check. *)
+Lemma still_ok_nil : forall g j others jw ov,
+  ov (j_jid j) = [] -> still_ok g j others jw ov.
+Proof.
+  intros g j others jw ov H. split; [| split].
+  - intros j2 _ Hj. rewrite H in Hj. contradiction.
+  - intros j1 j2 Hc. exfalso. exact (closure_nil _ _ _ _ _ H Hc).
+  - intros m wm Hc. exfalso. exact (closure_nil _ _ _ _ _ H Hc).
+Qed.
 
 Inductive config_step : config -> event -> config -> Prop :=
 
   (** ── SC_Local ────────────────────────────────────────────────────────
       A running job takes one sequential step on σ_l ⊕ σ_gl.  The result
       is split as in [run_ncb]: the local state takes it whole (only its
-      frame is ever read), and the shared state takes it outside the frame. *)
+      frame is ever read), and the shared state takes it outside the frame.
+      Before its first step, a job that overtook others re-checks that the
+      overtaking is still justified in the current state ([still_ok]),
+      over the closure of the jobs it overtook; the step then clears its
+      overtaken set. *)
   | SC_Local :
-      forall jr1 j jr2 jw g T n body' s',
+      forall jr1 j jr2 jw g T n ov body' s',
+      still_ok g j (jr1 ++ jr2 ++ map fst jw) jw ov ->
       ⟨ j_body j , merge (j_frame j) (j_lstate j) g ⟩ ↝ ⟨ body' , s' ⟩ ->
       config_step
         {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
         (ELocal (j_jid j))
         {| c_running := jr1 ++ {| j_jid := j_jid j; j_tid := j_tid j;
                                   j_frame := j_frame j; j_lstate := s';
                                   j_body := body' |} :: jr2;
            c_waiting := jw; c_gstate := merge (j_frame j) g s';
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := upd_over ov (j_jid j) [] |}
 
   (** ── SC_Terminate ──────────────────────────────────────────────────── *)
   | SC_Terminate :
-      forall jr1 j jr2 jw g T n,
+      forall jr1 j jr2 jw g T n ov,
       j_body j = SKIP ->
       config_step
         {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
         (ETerm (j_jid j))
         {| c_running := jr1 ++ jr2; c_waiting := jw; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
 
   (** ── SC_WaitNewTask ────────────────────────────────────────────────────
       A waiting job picks a task id t from its task-wait set and waits on
       all current jobs of task t. *)
   | SC_WaitNewTask :
-      forall jr jw1 j w jw2 t jids g T n,
+      forall jr jw1 j w jw2 t jids g T n ov,
       In t (ws_tasks w) ->
       jids = filter (fun jid => negb (Nat.eqb jid (j_jid j)))
                (map j_jid (filter (fun jb => Nat.eqb (j_tid jb) t)
                                   (jr ++ map fst (jw1 ++ jw2)))) ->
       config_step
         {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
         (EWaitNew (j_jid j))
         {| c_running := jr;
            c_waiting := jw1 ++ (j, {| ws_jobs  := jids ++ ws_jobs w;
                                       ws_tasks := remove Nat.eq_dec t (ws_tasks w) |})
                         :: jw2;
-           c_gstate := g; c_tasks := T; c_next := n |}
+           c_gstate := g; c_tasks := T; c_next := n; c_over := ov |}
 
   (** ── SC_DepElim ──────────────────────────────────────────────────────
       A waiting job j drops [jid] from its job-wait set when that job has
-      terminated, or when the condition of the entry for j's task and
-      jid's task holds on Π(σ_gl, σ_l, σ_l'), j's state first (Apx. model). *)
+      terminated, or overtakes it: the job has not started (it is still
+      waiting), the condition of the entry for j's task and jid's task
+      holds on (σ_gl, σ_l, σ_l'), j's state first, and the job is unordered
+      with every job j has already overtaken (Apx. model). *)
   | SC_DepElim :
-      forall jr jw1 j w jw2 jid g T n,
+      forall jr jw1 j w jw2 jid g T n ov over',
       In jid (ws_jobs w) ->
       (job_exists {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2;
-                     c_gstate := g; c_tasks := T; c_next := n |} jid = false
+                     c_gstate := g; c_tasks := T; c_next := n; c_over := ov |} jid = false /\
+       over' = ov (j_jid j)
        \/
        exists j2 φ,
-         In j2 (jr ++ map fst (jw1 ++ jw2)) /\ j_jid j2 = jid /\
-         spec (j_tid j) (j_tid j2) = Some φ /\
-         cond_eval g (j_lstate j) (j_lstate j2) φ = true) ->
+         In j2 (map fst (jw1 ++ jw2)) /\ j_jid j2 = jid /\
+         sp_cond spec (j_tid j) (j_tid j2) = Some φ /\
+         cond_eval g (j_lstate j) (j_lstate j2) φ = true /\
+         (forall j1, In j1 (jr ++ map fst (jw1 ++ jw2)) -> In (j_jid j1) (ov (j_jid j)) ->
+                     unordered spec g j1 j2) /\
+         over' = jid :: ov (j_jid j)) ->
       config_step
         {| c_running := jr; c_waiting := jw1 ++ (j, w) :: jw2; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
         (EDepElim (j_jid j) jid)
         {| c_running := jr;
            c_waiting := jw1 ++ (j, {| ws_jobs  := remove Nat.eq_dec jid (ws_jobs w);
                                       ws_tasks := ws_tasks w |}) :: jw2;
-           c_gstate := g; c_tasks := T; c_next := n |}
+           c_gstate := g; c_tasks := T; c_next := n;
+           c_over := upd_over ov (j_jid j) over' |}
 
   (** ── SC_FinishWait ─────────────────────────────────────────────────── *)
   | SC_FinishWait :
-      forall jr jw1 j jw2 g T n,
+      forall jr jw1 j jw2 g T n ov,
       config_step
         {| c_running := jr; c_waiting := jw1 ++ (j, empty_wset) :: jw2;
-           c_gstate := g; c_tasks := T; c_next := n |}
+           c_gstate := g; c_tasks := T; c_next := n; c_over := ov |}
         (EFinish (j_jid j))
         {| c_running := j :: jr; c_waiting := jw1 ++ jw2;
-           c_gstate := g; c_tasks := T; c_next := n |}
+           c_gstate := g; c_tasks := T; c_next := n; c_over := ov |}
 
   (** ── SC_ForkTask ─────────────────────────────────────────────────────
       A running job whose next action is newJob(tid, args) spawns a job of
@@ -270,7 +351,7 @@ Inductive config_step : config -> event -> config -> Prop :=
       the parent's task).  Deferred predecessors (ws_tasks) are simplified
       to the empty list. *)
   | SC_ForkTask :
-      forall jr1 j jr2 jw g T n tid args rest t preds init_wait,
+      forall jr1 j jr2 jw g T n ov tid args rest t preds init_wait,
       head_newjob (j_body j) = Some (tid, args, rest) ->
       find_task T tid = Some t ->
       preds = filter (fun p => negb (Nat.eqb p (j_tid j))) (t_preds t) ->
@@ -279,14 +360,15 @@ Inductive config_step : config -> event -> config -> Prop :=
                             (jr1 ++ jr2 ++ map fst jw)) ->
       config_step
         {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
-           c_tasks := T; c_next := n |}
+           c_tasks := T; c_next := n; c_over := ov |}
         (EFork (j_jid j) (mk_child n t args (merge (j_frame j) (j_lstate j) g)))
         {| c_running := jr1 ++ {| j_jid := j_jid j; j_tid := j_tid j;
                                   j_frame := j_frame j; j_lstate := j_lstate j;
                                   j_body := rest |} :: jr2;
            c_waiting := (mk_child n t args (merge (j_frame j) (j_lstate j) g),
                          {| ws_jobs := init_wait; ws_tasks := [] |}) :: jw;
-           c_gstate := g; c_tasks := T; c_next := S n |}.
+           c_gstate := g; c_tasks := T; c_next := S n;
+           c_over := upd_over ov n [] |}.
 
 (* ================================================================= *)
 (** * 8. Traces *)
@@ -330,24 +412,25 @@ Definition contiguous (es : list event) : Prop :=
 (* ================================================================= *)
 
 Example empty_is_terminal :
-  forall s T n,
-  terminal {| c_running := []; c_waiting := []; c_gstate := s; c_tasks := T; c_next := n |}.
+  forall s T n ov,
+  terminal {| c_running := []; c_waiting := []; c_gstate := s; c_tasks := T;
+              c_next := n; c_over := ov |}.
 Proof. intros. split; reflexivity. Qed.
 
 (** A waiting job with an empty wait set runs, and terminates. *)
 Example one_job_complete :
-  forall spec (s_gl : state) (T : task_list) (j : job) n,
+  forall spec (s_gl : state) (T : task_list) (j : job) n ov,
   j_body j = SKIP ->
   complete_trace spec
     {| c_running := []; c_waiting := [(j, empty_wset)];
-       c_gstate := s_gl; c_tasks := T; c_next := n |}
+       c_gstate := s_gl; c_tasks := T; c_next := n; c_over := ov |}
     [EFinish (j_jid j); ETerm (j_jid j)]
     {| c_running := []; c_waiting := [];
-       c_gstate := s_gl; c_tasks := T; c_next := n |}.
+       c_gstate := s_gl; c_tasks := T; c_next := n; c_over := ov |}.
 Proof.
-  intros spec s_gl T j n Hbody. split; [| split; reflexivity].
+  intros spec s_gl T j n ov Hbody. split; [| split; reflexivity].
   eapply TR_Step.
-  - apply (SC_FinishWait spec [] [] j [] s_gl T n).
+  - apply (SC_FinishWait spec [] [] j [] s_gl T n ov).
   - eapply TR_Step; [| apply TR_Refl].
-    apply (SC_Terminate spec [] j [] [] s_gl T n). exact Hbody.
+    apply (SC_Terminate spec [] j [] [] s_gl T n ov). exact Hbody.
 Qed.

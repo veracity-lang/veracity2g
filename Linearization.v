@@ -139,8 +139,9 @@ Qed.
 
 Definition jids (cfg : config) : list job_id := map j_jid (all_jobs cfg).
 
-Lemma all_jobs_unfold : forall jr jw g T n,
-  all_jobs {| c_running := jr; c_waiting := jw; c_gstate := g; c_tasks := T; c_next := n |}
+Lemma all_jobs_unfold : forall jr jw g T n ov,
+  all_jobs {| c_running := jr; c_waiting := jw; c_gstate := g; c_tasks := T;
+              c_next := n; c_over := ov |}
   = jr ++ map fst jw.
 Proof. reflexivity. Qed.
 
