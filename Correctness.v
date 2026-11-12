@@ -83,12 +83,13 @@ Qed.
                      as written and sound once q is local to f.
     Jobs.v           the six scheduler rules over labeled traces; local
                      steps run on σ_l ⊕ σ_gl; DepElim lets a waiting job
-                     overtake a job only while that job is still waiting,
-                     and only if it is unordered with every job already
-                     overtaken; the job's first local step re-checks
-                     this in the current state, over the closure of the
-                     overtaken jobs (what they still wait for or have
-                     overtaken).
+                     overtake a waiting or running job, only if it is
+                     unordered with every job already overtaken; the
+                     job's first local step re-checks this in the
+                     current state, over the closure of the overtaken
+                     jobs (what they still wait for or have overtaken).
+                     The proofs use only the re-check, so overtaking a
+                     running job needs nothing more.
     Linearization.v  Part B ([linearization]) and the swap step
                      ([two_job_comm]).
     Counterexample.v without the unordered premise, a job overtaking two

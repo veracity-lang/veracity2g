@@ -305,10 +305,16 @@ Inductive config_step : config -> event -> config -> Prop :=
 
   (** ── SC_DepElim ──────────────────────────────────────────────────────
       A waiting job j drops [jid] from its job-wait set when that job has
-      terminated, or overtakes it: the job has not started (it is still
-      waiting), the condition of the entry for j's task and jid's task
-      holds on (σ_gl, σ_l, σ_l'), j's state first, and the job is unordered
-      with every job j has already overtaken (Apx. model). *)
+      terminated, or overtakes it: the condition of the entry for j's task
+      and jid's task holds on (σ_gl, σ_l, σ_l'), j's state first, and the
+      job is unordered with every job j has already overtaken (Apx. model).
+      The overtaken job may be waiting or already running.  Nothing below
+      relies on the condition read here: soundness comes from SC_Local's
+      re-check at j's first step ([still_ok]), which a serializable trace
+      places after every local step of a job that had started.  The rule
+      is therefore sound however the runtime decides to overtake, and in
+      particular for each --overtake rule of the tool, all of which only
+      restrict when this step is taken. *)
   | SC_DepElim :
       forall jr jw1 j w jw2 jid g T n ov over',
       In jid (ws_jobs w) ->
@@ -317,7 +323,7 @@ Inductive config_step : config -> event -> config -> Prop :=
        over' = ov (j_jid j)
        \/
        exists j2 φ,
-         In j2 (map fst (jw1 ++ jw2)) /\ j_jid j2 = jid /\
+         In j2 (jr ++ map fst (jw1 ++ jw2)) /\ j_jid j2 = jid /\
          sp_cond spec (j_tid j) (j_tid j2) = Some φ /\
          cond_eval g (j_lstate j) (j_lstate j2) φ = true /\
          (forall j1, In j1 (jr ++ map fst (jw1 ++ jw2)) -> In (j_jid j1) (ov (j_jid j)) ->
