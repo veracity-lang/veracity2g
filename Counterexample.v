@@ -13,11 +13,14 @@
     each of them; running g first ends with x = 1, while program order
     f1; f2; g ends with x = 0.
 
-    SC_DepElim now requires the jobs g overtakes to be pairwise unordered.
-    f1 and f2 both write arr[0] and have no entry, so g may not overtake
-    both ([cx_blocked]).  The execution is still possible if the
-    dependence analysis wrongly reports f1 and f2 as independent
-    ([cx_execution]), which is why soundness of the analysis is assumed. *)
+    SC_Local's re-check requires the jobs g overtook to be pairwise
+    unordered, since g's condition reads arr[0] (it does not read only
+    parameters).  f1 and f2 both write arr[0] and have no entry, so they
+    are not unordered ([cx_blocked]), and g may not take its first step
+    while both exist ([cx_blocked_recheck]).  The execution is still
+    possible if the dependence analysis wrongly reports f1 and f2 as
+    independent ([cx_execution]), which is why soundness of the analysis
+    is assumed. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -282,14 +285,12 @@ Proof.
     { apply (SC_DepElim (spec_cx false) [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
                job_g _ [] 0 s0 [] 3 (fun _ => []) [0%nat]); [simpl; auto |].
       right. exists (job_f 0), φ_cx.
-      split; [simpl; tauto | split; [reflexivity | split; [reflexivity | split; [vm_compute; reflexivity |]]]].
-      split; [intros j1 _ []; contradiction | reflexivity]. }
+      split; [simpl; tauto | split; [reflexivity | split; [reflexivity | split; [vm_compute; reflexivity | reflexivity]]]]. }
     eapply TR_Step.
     { apply (SC_DepElim (spec_cx false) [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
                job_g _ [] 1 s0 [] 3 ov1 [1%nat; 0%nat]); [simpl; auto |].
       right. exists (job_f 1), φ_cx.
-      split; [simpl; tauto | split; [reflexivity | split; [reflexivity | split; [vm_compute; reflexivity |]]]].
-      split; [| reflexivity]. intros j1 _ _. left. split; reflexivity. }
+      split; [simpl; tauto | split; [reflexivity | split; [reflexivity | split; [vm_compute; reflexivity | reflexivity]]]]. }
     eapply TR_Step; [apply (SC_FinishWait (spec_cx false) [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})] job_g [] s0 [] 3 ov2) |].
     apply (trace_app _ _ _ _ _ _ Tg).
     eapply TR_Step; [apply term_one; reflexivity |].
@@ -348,10 +349,25 @@ Proof.
   subst. vm_compute. reflexivity.
 Qed.
 
-(** Under the sound dependence analysis, f1 and f2 are not unordered, so
-    SC_DepElim does not let g overtake f2 after f1. *)
+(** Under the sound dependence analysis, f1 and f2 are not unordered ... *)
 Theorem cx_blocked : forall s, ~ unordered (spec_cx true) s (job_f 0) (job_f 1).
 Proof. intros s [[H _] | [φ12 [φ21 [H _]]]]; simpl in H; discriminate. Qed.
+
+(** ... so, having overtaken both, g fails the re-check at its first step:
+    its condition reads arr[0], and the closure is not pairwise unordered. *)
+Theorem cx_blocked_recheck : forall s,
+  ~ still_ok (spec_cx true) s job_g
+      ([] ++ [] ++ map fst [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})])
+      [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})] ov2.
+Proof.
+  intros s [_ [Fix | [H _]]].
+  - destruct (Fix (job_f 0) ltac:(simpl; tauto) ltac:(vm_compute; tauto)) as [φ [Hφ Hn]].
+    vm_compute in Hφ. injection Hφ as <-. vm_compute in Hn. discriminate.
+  - apply (cx_blocked s). apply H.
+    + apply cl_over; [simpl; tauto | vm_compute; tauto].
+    + apply cl_over; [simpl; tauto | vm_compute; tauto].
+    + discriminate.
+Qed.
 
 (** Summary: a sound entry whose condition holds for both f1 and f2, a
     final state of g; f1; f2 that program order does not produce, and the
