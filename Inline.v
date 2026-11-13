@@ -429,30 +429,30 @@ Proof.
 Qed.
 
 (** What JobGen passes by value, the subtree does not write. *)
-Lemma deps_unwritten : forall c x, In x (deps c) -> ~ In x (writes c).
+Lemma deps_unwritten : forall fw c x, In x (deps fw c) -> ~ In x (writes c).
 Proof.
-  intros c x H Hw. unfold deps in H. apply dedup_In, filter_In in H as [_ H].
-  apply negb_true_iff in H. assert (memb x (writes c) = true) by (apply memb_In; exact Hw).
+  intros fw c x H Hw. unfold deps in H. apply dedup_In, filter_In in H as [_ H].
+  apply andb_true_iff in H as [H _]. apply negb_true_iff in H. assert (memb x (writes c) = true) by (apply memb_In; exact Hw).
   congruence.
 Qed.
 
 Lemma nj_erase : forall P c, nj_all P (erase c).
 Proof. intros P c. induction c; simpl; auto. Qed.
 
-Lemma carve_nj : forall Ts v w node sub ts,
+Lemma carve_nj : forall Ts r anc v w node sub ts,
   nj_all (args_ro Ts) node -> (forall x y, In (x, y) ts -> nj_all (args_ro Ts) y) ->
   inlines Ts node sub ->
-  (forall x y, In (x, y) (snd (carve v w node sub ts)) -> lookup Ts x = Some y) ->
-  nj_all (args_ro Ts) (fst (carve v w node sub ts)) /\
-  (forall x y, In (x, y) (snd (carve v w node sub ts)) -> nj_all (args_ro Ts) y).
+  (forall x y, In (x, y) (snd (carve r anc v w node sub ts)) -> lookup Ts x = Some y) ->
+  nj_all (args_ro Ts) (fst (carve r anc v w node sub ts)) /\
+  (forall x y, In (x, y) (snd (carve r anc v w node sub ts)) -> nj_all (args_ro Ts) y).
 Proof.
-  intros Ts v w node sub ts Hn Hts Hi HT. unfold carve in *.
+  intros Ts r anc v w node sub ts Hn Hts Hi HT. unfold carve in *.
   destruct (Nat.eqb w v); simpl in *; [split; assumption |].
   split.
   - intros bw dw Hl Hd x Hx.
     assert (Hl' : lookup Ts w = Some node) by (apply HT; apply in_or_app; right; left; reflexivity).
     rewrite Hl' in Hl. injection Hl as <-.
-    rewrite (inlines_det _ _ _ _ Hd Hi). apply deps_unwritten. exact Hx.
+    rewrite (inlines_det _ _ _ _ Hd Hi). eapply deps_unwritten. exact Hx.
   - intros x y Hin. apply in_app_iff in Hin as [Hin | [Hin | []]].
     + exact (Hts _ _ Hin).
     + injection Hin as <- <-. exact Hn.
@@ -460,53 +460,53 @@ Qed.
 
 (** Every newJob that ReconstructAST produces passes only variables that
     the new job's subtree does not write. *)
-Lemma recon_nj : forall c v Ts,
-  (forall x y, In (x, y) (snd (recon v c)) -> lookup Ts x = Some y) ->
-  nj_all (args_ro Ts) (fst (recon v c)) /\
-  (forall x y, In (x, y) (snd (recon v c)) -> nj_all (args_ro Ts) y).
+Lemma recon_nj : forall r c anc v Ts,
+  (forall x y, In (x, y) (snd (recon r anc v c)) -> lookup Ts x = Some y) ->
+  nj_all (args_ro Ts) (fst (recon r anc v c)) /\
+  (forall x y, In (x, y) (snd (recon r anc v c)) -> nj_all (args_ro Ts) y).
 Proof.
-  induction c as [| w x a | w a i e | w c1 IH1 c2 IH2 | w b c1 IH1 c2 IH2
+  intros r c. induction c as [| w x a | w a i e | w c1 IH1 c2 IH2 | w b c1 IH1 c2 IH2
                   | w b c1 IH1 | w l ps c1 IH1];
-    intros v Ts HT; simpl in *.
+    intros anc v Ts HT; simpl in *.
   - split; [exact I | intros x y []].
   - apply carve_nj; try assumption; [exact I | intros ? ? [] | constructor].
   - apply carve_nj; try assumption; [exact I | intros ? ? [] | constructor].
-  - destruct (recon w c1) as [b1 t1] eqn:E1. destruct (recon w c2) as [b2 t2] eqn:E2.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1. destruct (recon r (down anc v w) w c2) as [b2 t2] eqn:E2.
     assert (H1 : forall x y, In (x, y) t1 -> lookup Ts x = Some y)
       by (intros x y Hin; apply HT; apply carve_tasks; apply in_or_app; left; exact Hin).
     assert (H2 : forall x y, In (x, y) t2 -> lookup Ts x = Some y)
       by (intros x y Hin; apply HT; apply carve_tasks; apply in_or_app; right; exact Hin).
-    specialize (IH1 w Ts). specialize (IH2 w Ts). rewrite E1 in IH1. rewrite E2 in IH2.
+    specialize (IH1 (down anc v w) w Ts). specialize (IH2 (down anc v w) w Ts). rewrite E1 in IH1. rewrite E2 in IH2.
     destruct (IH1 H1) as [N1 T1]. destruct (IH2 H2) as [N2 T2].
     apply carve_nj; try assumption.
     + split; assumption.
     + intros x0 y Hin. apply in_app_iff in Hin as [Hin | Hin]; [exact (T1 _ _ Hin) | exact (T2 _ _ Hin)].
     + constructor.
-      * replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+      * replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
         apply recon_inlines. rewrite E1. exact H1.
-      * replace b2 with (fst (recon w c2)) by (rewrite E2; reflexivity).
+      * replace b2 with (fst (recon r (down anc v w) w c2)) by (rewrite E2; reflexivity).
         apply recon_inlines. rewrite E2. exact H2.
-  - destruct (recon w c1) as [b1 t1] eqn:E1. destruct (recon w c2) as [b2 t2] eqn:E2.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1. destruct (recon r (down anc v w) w c2) as [b2 t2] eqn:E2.
     assert (H1 : forall x y, In (x, y) t1 -> lookup Ts x = Some y)
       by (intros x y Hin; apply HT; apply carve_tasks; apply in_or_app; left; exact Hin).
     assert (H2 : forall x y, In (x, y) t2 -> lookup Ts x = Some y)
       by (intros x y Hin; apply HT; apply carve_tasks; apply in_or_app; right; exact Hin).
-    specialize (IH1 w Ts). specialize (IH2 w Ts). rewrite E1 in IH1. rewrite E2 in IH2.
+    specialize (IH1 (down anc v w) w Ts). specialize (IH2 (down anc v w) w Ts). rewrite E1 in IH1. rewrite E2 in IH2.
     destruct (IH1 H1) as [N1 T1]. destruct (IH2 H2) as [N2 T2].
     apply carve_nj; try assumption.
     + split; assumption.
     + intros x0 y Hin. apply in_app_iff in Hin as [Hin | Hin]; [exact (T1 _ _ Hin) | exact (T2 _ _ Hin)].
     + constructor.
-      * replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+      * replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
         apply recon_inlines. rewrite E1. exact H1.
-      * replace b2 with (fst (recon w c2)) by (rewrite E2; reflexivity).
+      * replace b2 with (fst (recon r (down anc v w) w c2)) by (rewrite E2; reflexivity).
         apply recon_inlines. rewrite E2. exact H2.
-  - destruct (recon w c1) as [b1 t1] eqn:E1.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1.
     assert (H1 : forall x y, In (x, y) t1 -> lookup Ts x = Some y)
       by (intros x y Hin; apply HT; apply carve_tasks; exact Hin).
-    specialize (IH1 w Ts). rewrite E1 in IH1. destruct (IH1 H1) as [N1 T1].
+    specialize (IH1 (down anc v w) w Ts). rewrite E1 in IH1. destruct (IH1 H1) as [N1 T1].
     apply carve_nj; try assumption.
-    constructor. replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+    constructor. replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
     apply recon_inlines. rewrite E1. exact H1.
   - apply carve_nj; try assumption; [apply nj_erase | intros ? ? [] |].
     constructor. apply inlines_erase.

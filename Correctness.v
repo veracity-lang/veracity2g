@@ -345,6 +345,10 @@ Qed.
                      do not depend on the initial values of X (A3).
                      JobGen passes by value only variables the subtree does
                      not write ([build_args_ro]), so copies stay exact.
+                     JobGen.v  It passes no variable that a task other
+                     than the spawner and its ancestors writes, as the
+                     implementation does ([sib_build]): such a copy,
+                     taken at the fork, could precede that task's write.
 
     Footprint.v      (A1) from a syntactic condition ([spawn_ok_all]):
                      after its first newJob, a task reads nothing a task
@@ -361,6 +365,9 @@ Qed.
     newJob), so two jobs may count as commuting while one changes a value
     the other passes to a newJob.  Proving (A2) needs those hypotheses to
     compare spawned jobs as well, and the linearization and program-order
-    proofs to carry them.  Not modeled: a job that writes a by-value copy
+    proofs to carry them.  Not covered by the JobGen rule above either: an
+    ancestor that writes a variable after forking a task that writes it
+    too, so that the task's copy to its own child may see the later write.
+    Not modeled: a job that writes a by-value copy
     (2d-array, psdswp pass q and the job mutates it); JobGen does not pass
     such variables, so these benchmarks fall outside the theorem. *)

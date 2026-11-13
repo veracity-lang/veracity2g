@@ -72,10 +72,18 @@ Fixpoint erase (c : tcmd) : cmd :=
 (* GetDataDependences: the arguments passed by value to a new job, given
    the carved subtree (with its descendants).  For an NCB these are its
    parameters; otherwise the scalar variables it reads (arrays are shared
-   memory and are not copied).  A variable that the subtree writes is not
-   passed: it stays shared, so the writes are seen by the code that runs
-   after the subtree, as in the sequential program.  Hence no job, nor any
-   of its descendants, writes a variable it received by value. *)
+   memory and are not copied).  Two kinds of variable are not passed:
+   - a variable that the subtree writes: it stays shared, so the writes are
+     seen by the code that runs after the subtree, as in the sequential
+     program.  Hence no job, nor any of its descendants, writes a variable
+     it received by value.
+   - a variable that a task other than the spawner and its ancestors writes
+     ([fw], see [owrites]).  A copy is taken when the job is forked, and
+     such a task (e.g. an earlier sibling) may not have run yet; the job
+     instead waits for it and reads the shared variable.  Ancestors are
+     harmless: what the spawner does not write, it received by value
+     itself.  As in the implementation, a job is thus passed only the
+     variables that flow to it from its spawner (SendDep). *)
 Fixpoint reads_a (a : aexp) : list var :=
   match a with
   | ANum _ => []
@@ -112,8 +120,19 @@ Fixpoint dedup (xs : list var) : list var :=
   | x :: xs' => x :: filter (fun y => negb (String.eqb y x)) (dedup xs')
   end.
 
-Definition deps (c : cmd) : list var :=
-  dedup (filter (fun x => negb (memb x (writes c))) (reads c)).
+Definition deps (fw : list var) (c : cmd) : list var :=
+  dedup (filter (fun x => negb (memb x (writes c)) && negb (memb x fw)) (reads c)).
+
+(* The variables written by the nodes of the vertices not in [keep]. *)
+Fixpoint owrites (keep : list vertex) (c : tcmd) : list var :=
+  match c with
+  | TSkip => []
+  | TAsgn w x _ => if existsb (Nat.eqb w) keep then [] else [x]
+  | TStore w a _ _ => if existsb (Nat.eqb w) keep then [] else [a]
+  | TSeq _ c1 c2 | TIf _ _ c1 c2 => owrites keep c1 ++ owrites keep c2
+  | TWhile _ _ c1 => owrites keep c1
+  | TNCB w _ _ c1 => if existsb (Nat.eqb w) keep then [] else writes (erase c1)
+  end.
 (* END jobgen:defs *)
 
 (* ================================================================= *)
@@ -121,35 +140,50 @@ Definition deps (c : cmd) : list var :=
 (* ================================================================= *)
 
 (* BEGIN jobgen:recon *)
-(* [recon v c = (body, tasks)]: the code of [c] as seen from a task of
-   vertex [v].  A node of another vertex [w] is carved out: it becomes
-   newJob(w, deps), where deps are computed on the original subtree [sub],
-   and the task (w, its reconstruction) is added. *)
-Definition carve (v w : vertex) (node sub : cmd) (ts : list (vertex * cmd))
-  : cmd * list (vertex * cmd) :=
-  if Nat.eqb w v then (node, ts) else (CNewJob w (deps sub), ts ++ [(w, node)]).
+Section Recon.
 
-Fixpoint recon (v : vertex) (c : tcmd) : cmd * list (vertex * cmd) :=
+(* The whole program, for the variables that other tasks write. *)
+Variable root : tcmd.
+
+(* [recon anc v c = (body, tasks)]: the code of [c] as seen from a task of
+   vertex [v], whose ancestors (with [v] itself) are [anc].  A node of
+   another vertex [w] is carved out: it becomes newJob(w, deps), where deps
+   are computed on the original subtree [sub], and the task (w, its
+   reconstruction) is added. *)
+Definition carve (anc : list vertex) (v w : vertex) (node sub : cmd)
+                 (ts : list (vertex * cmd)) : cmd * list (vertex * cmd) :=
+  if Nat.eqb w v then (node, ts)
+  else (CNewJob w (deps (owrites anc root) sub), ts ++ [(w, node)]).
+
+(* The ancestors seen from a node of vertex [w]. *)
+Definition down (anc : list vertex) (v w : vertex) : list vertex :=
+  if Nat.eqb w v then anc else w :: anc.
+
+Fixpoint recon (anc : list vertex) (v : vertex) (c : tcmd)
+  : cmd * list (vertex * cmd) :=
   match c with
   | TSkip => (SKIP, [])
-  | TAsgn w x a => carve v w (x ::= a) (x ::= a) []
-  | TStore w a i e => carve v w (CStore a i e) (CStore a i e) []
+  | TAsgn w x a => carve anc v w (x ::= a) (x ::= a) []
+  | TStore w a i e => carve anc v w (CStore a i e) (CStore a i e) []
   | TSeq w c1 c2 =>
-      let (b1, t1) := recon w c1 in
-      let (b2, t2) := recon w c2 in
-      carve v w (b1 ;; b2) (erase c1 ;; erase c2) (t1 ++ t2)
+      let (b1, t1) := recon (down anc v w) w c1 in
+      let (b2, t2) := recon (down anc v w) w c2 in
+      carve anc v w (b1 ;; b2) (erase c1 ;; erase c2) (t1 ++ t2)
   | TIf w b c1 c2 =>
-      let (b1, t1) := recon w c1 in
-      let (b2, t2) := recon w c2 in
-      carve v w (CIf b b1 b2) (CIf b (erase c1) (erase c2)) (t1 ++ t2)
+      let (b1, t1) := recon (down anc v w) w c1 in
+      let (b2, t2) := recon (down anc v w) w c2 in
+      carve anc v w (CIf b b1 b2) (CIf b (erase c1) (erase c2)) (t1 ++ t2)
   | TWhile w b c1 =>
-      let (b1, t1) := recon w c1 in
-      carve v w (CWhile b b1) (CWhile b (erase c1)) t1
-  | TNCB w l ps c1 => carve v w (CNCB l ps (erase c1)) (CNCB l ps (erase c1)) []
+      let (b1, t1) := recon (down anc v w) w c1 in
+      carve anc v w (CWhile b b1) (CWhile b (erase c1)) t1
+  | TNCB w l ps c1 =>
+      carve anc v w (CNCB l ps (erase c1)) (CNCB l ps (erase c1)) []
   end.
 
+End Recon.
+
 (* buildJobGenProg: the Init task's body and the other tasks. *)
-Definition build (c : tcmd) : cmd * list (vertex * cmd) := recon 0 c.
+Definition build (c : tcmd) : cmd * list (vertex * cmd) := recon c [0%nat] 0 c.
 
 (* The tasks for the execution model (Jobs.v), given the spawning DAG's
    predecessor relation. *)
@@ -206,55 +240,55 @@ Proof.
     + apply IH; assumption.
 Qed.
 
-Lemma carve_inlines : forall T v w node sub ts d,
-  (forall x y, In (x, y) (snd (carve v w node sub ts)) -> lookup T x = Some y) ->
+Lemma carve_inlines : forall T r anc v w node sub ts d,
+  (forall x y, In (x, y) (snd (carve r anc v w node sub ts)) -> lookup T x = Some y) ->
   inlines T node d ->
-  inlines T (fst (carve v w node sub ts)) d.
+  inlines T (fst (carve r anc v w node sub ts)) d.
 Proof.
-  intros T v w node sub ts d HT Hn. unfold carve in *.
+  intros T r anc v w node sub ts d HT Hn. unfold carve in *.
   destruct (Nat.eqb w v); simpl in *; [exact Hn |].
   apply IN_NewJob with node; [| exact Hn].
   apply HT. apply in_or_app. right. left. reflexivity.
 Qed.
 
-Lemma carve_tasks : forall v w node sub ts x y,
-  In (x, y) ts -> In (x, y) (snd (carve v w node sub ts)).
+Lemma carve_tasks : forall r anc v w node sub ts x y,
+  In (x, y) ts -> In (x, y) (snd (carve r anc v w node sub ts)).
 Proof.
-  intros v w node sub ts x y H. unfold carve. destruct (Nat.eqb w v); simpl;
+  intros r anc v w node sub ts x y H. unfold carve. destruct (Nat.eqb w v); simpl;
     [exact H | apply in_or_app; left; exact H].
 Qed.
 
 (** The general statement: from any vertex, the reconstruction of [c]
     inlines to [erase c] in any task table that contains its tasks. *)
-Lemma recon_inlines : forall c v T,
-  (forall x y, In (x, y) (snd (recon v c)) -> lookup T x = Some y) ->
-  inlines T (fst (recon v c)) (erase c).
+Lemma recon_inlines : forall r c anc v T,
+  (forall x y, In (x, y) (snd (recon r anc v c)) -> lookup T x = Some y) ->
+  inlines T (fst (recon r anc v c)) (erase c).
 Proof.
-  induction c as [| w x a | w a i e | w c1 IH1 c2 IH2 | w b c1 IH1 c2 IH2
+  intros r c. induction c as [| w x a | w a i e | w c1 IH1 c2 IH2 | w b c1 IH1 c2 IH2
                   | w b c1 IH1 | w l ps c1 IH1];
-    intros v T HT; simpl in *.
+    intros anc v T HT; simpl in *.
   - constructor.
   - apply carve_inlines; [exact HT | constructor].
   - apply carve_inlines; [exact HT | constructor].
-  - destruct (recon w c1) as [b1 t1] eqn:E1. destruct (recon w c2) as [b2 t2] eqn:E2.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1. destruct (recon r (down anc v w) w c2) as [b2 t2] eqn:E2.
     apply carve_inlines; [exact HT |]. constructor.
-    + replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+    + replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
       apply IH1. intros x y Hin. apply HT. apply carve_tasks.
       rewrite E1 in Hin. apply in_or_app. left. exact Hin.
-    + replace b2 with (fst (recon w c2)) by (rewrite E2; reflexivity).
+    + replace b2 with (fst (recon r (down anc v w) w c2)) by (rewrite E2; reflexivity).
       apply IH2. intros x y Hin. apply HT. apply carve_tasks.
       rewrite E2 in Hin. apply in_or_app. right. exact Hin.
-  - destruct (recon w c1) as [b1 t1] eqn:E1. destruct (recon w c2) as [b2 t2] eqn:E2.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1. destruct (recon r (down anc v w) w c2) as [b2 t2] eqn:E2.
     apply carve_inlines; [exact HT |]. constructor.
-    + replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+    + replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
       apply IH1. intros x y Hin. apply HT. apply carve_tasks.
       rewrite E1 in Hin. apply in_or_app. left. exact Hin.
-    + replace b2 with (fst (recon w c2)) by (rewrite E2; reflexivity).
+    + replace b2 with (fst (recon r (down anc v w) w c2)) by (rewrite E2; reflexivity).
       apply IH2. intros x y Hin. apply HT. apply carve_tasks.
       rewrite E2 in Hin. apply in_or_app. right. exact Hin.
-  - destruct (recon w c1) as [b1 t1] eqn:E1.
+  - destruct (recon r (down anc v w) w c1) as [b1 t1] eqn:E1.
     apply carve_inlines; [exact HT |]. constructor.
-    replace b1 with (fst (recon w c1)) by (rewrite E1; reflexivity).
+    replace b1 with (fst (recon r (down anc v w) w c1)) by (rewrite E1; reflexivity).
     apply IH1. intros x y Hin. apply HT. apply carve_tasks.
     rewrite E1 in Hin. exact Hin.
   - apply carve_inlines; [exact HT |]. constructor. apply inlines_erase.
@@ -399,8 +433,20 @@ Definition fig_ast : tcmd :=
          (TSeq 2 (TAsgn 2 "z" ("y" + 1)%ncb) (TAsgn 2 "w" "z")).
 
 Example fig_recon :
-  recon 1 fig_ast =
+  recon fig_ast [1%nat] 1 fig_ast =
   (IF "x" < 0%Z THEN "y" ::= 1%Z ELSE "y" ::= 2%Z END ;; CNewJob 2 ["y"],
    [(2%nat, "z" ::= "y" + 1 ;; "w" ::= "z")]).
 Proof. reflexivity. Qed.
 (* END jobgen:figex *)
+
+(* An earlier sibling writes x: x = 0 (Init); x = 1 (vertex 1); y = x
+   (vertex 2).  Task 2 is forked by Init before task 1 runs, so a copy of
+   x would hold 0, while the sequential program gives y = 1.  x is
+   therefore not passed: task 2 waits for task 1 and reads the shared x. *)
+Definition sib_ast : tcmd :=
+  TSeq 0 (TAsgn 0 "x" 0%Z) (TSeq 0 (TAsgn 1 "x" 1%Z) (TAsgn 2 "y" "x")).
+
+Example sib_build :
+  build sib_ast =
+  ("x" ::= 0%Z ;; CNewJob 1 [] ;; CNewJob 2 [], [(1%nat, "x" ::= 1%Z); (2%nat, "y" ::= "x")]).
+Proof. reflexivity. Qed.
