@@ -40,6 +40,7 @@ Require Import ProgramOrder.
 Require Import JobGen.
 Require Import Sequential.
 Require Import Inline.
+Require Import Footprint.
 
 Open Scope string_scope.
 
@@ -102,26 +103,9 @@ Proof. exact linearization. Qed.
 (** * 1b. Main Theorem: Executions End Where the Program Does *)
 (* ================================================================= *)
 
-(** Every complete serializable execution of the job-generating program of
-    [c] ends in a shared state that agrees, outside the NCB-local variables
-    [X], with the state in which the original program [erase c] ends.
-
-    Assumptions, as listed in the paper:
-    - (V) every specification entry is valid and the entries are stable
-      ([Hvalid], [Hstable]): the static checks;
-    - (D) the dependence analysis is sound: the wait sets are complete,
-      and independent jobs commute and do not change each other's
-      conditions ([waits_complete] and the two hypotheses after it);
-    - (S) the execution is serializable ([contiguous]);
-    - (T) each job terminates when run alone;
-    - (A1) at each newJob of the sequential run, the rest of the parent
-      commutes with the child's subtree ([swap_ok], inside [dfs]);
-    - (A2) the execution's jobs, in program order, are those of the
-      sequential run ([same_jobs]);
-    - (A3) code outside NCBs does not touch X and contains no inline NCB,
-      and NCB bodies do not depend on the initial values of X ([body_ok],
-      [locals]); the vertex ids are distinct ([NoDup]). *)
-Theorem main_theorem :
+(** [main_theorem] with (A1) in its semantic form: [dfs] asks [swap_ok]
+    at each newJob. *)
+Theorem main_theorem_dfs :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
          (nb : task_id -> ncb) (X : list var),
@@ -192,6 +176,94 @@ Proof.
           [left; repeat split; assumption | right; split; assumption] |].
   rewrite Hf0. intros l [].
 Qed.
+
+(** Every complete serializable execution of the job-generating program of
+    [c] ends in a shared state that agrees, outside the NCB-local variables
+    [X], with the state in which the original program [erase c] ends.
+
+    Assumptions, as listed in the paper:
+    - (V) every specification entry is valid and the entries are stable
+      ([Hvalid], [Hstable]): the static checks;
+    - (D) the dependence analysis is sound: the wait sets are complete,
+      and independent jobs commute and do not change each other's
+      conditions ([waits_complete] and the two hypotheses after it);
+    - (S) the execution is serializable ([contiguous]);
+    - (T) each job terminates when run alone;
+    - (A1) after its first newJob, a task reads nothing that a task it
+      can spawn writes, and writes nothing that such a task reads or
+      writes, outside that task's frame ([spawn_ok_all], Footprint.v);
+      this gives [swap_ok] at each newJob of the sequential run;
+    - (A2) the execution's jobs, in program order, are those of the
+      sequential run ([same_jobs]);
+    - (A3) code outside NCBs does not touch X and contains no inline NCB,
+      and NCB bodies do not depend on the initial values of X ([body_ok],
+      [locals]); the vertex ids are distinct ([NoDup]). *)
+Theorem main_theorem :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
+         (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' -> before a b -> before a' b') ->
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous es -> ids_fresh cfg ->
+  blk spec [] cfg es cfg' B -> waits_complete spec before B ->
+  let U := map fst B in
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  (forall a b s s1 s2, In a U -> In b U -> indep_s spec a b ->
+     runs_seq [a; b] s s1 -> runs_seq [b; a] s s2 -> s1 = s2) ->
+  (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
+     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
+  (forall j s, In j U -> exists s', runs_seq [j] s s') ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  forall can, Permutation U can -> StronglySorted before can ->
+  same_jobs can (j0 :: kids) ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec before G nb X Hbj Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Htr Hterm Hcont Hfresh HB Hwc U Hncb Hci Hpi Htot
+    Hsp Hdff can Hp Hs Hsame.
+  (* (A1) from the syntactic condition *)
+  assert (Hroot : find_task (c_tasks cfg) 0%nat =
+                  Some {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat;
+                          t_locals := locals 0%nat |})
+    by (rewrite HT; unfold to_tasks; rewrite find_map_tasks; reflexivity).
+  destruct (dfs_free_dfs _ _ _ _ _ Hdff 0%nat (of_task_root _ _ _ j0 Hroot Hb0) Hsp) as [Hdfs _].
+  exact (main_theorem_dfs c preds locals spec before G nb X Hbj Hds Hvalid Hstable Hnd Hok0 Hok
+           Hlocx cfg es cfg' B j0 gs kids HT Hb0 Hf0 Htr Hterm Hcont Hfresh HB Hwc Hncb Hci Hpi
+           Htot Hdfs can Hp Hs Hsame).
+Qed.
+
+(* ================================================================= *)
+(** * 1c. (A1) for the Running Example *)
+(* ================================================================= *)
+
+(** The tasks of Ex. motivation (JobGen.v, [mot_build]) satisfy the
+    syntactic condition of (A1): Init spawns only the loop, the loop
+    writes only i after spawning, and f and g get i by value and write
+    only arr and out. *)
+Example mot_spawn_ok : forall calc compute calc2 calc3 preds,
+  spawn_ok_all (to_tasks preds mot_locals (mot_ast calc compute calc2 calc3)) 0%nat.
+Proof. intros. apply (spawn_ok_allb_sound _ 4). reflexivity. Qed.
+
+(** A parent that writes, after spawning, a variable its child reads is
+    rejected. *)
+Example spawn_ok_rejects :
+  spawn_ok_allb
+    [ {| t_id := 0%nat; t_body := CSeq (CNewJob 1%nat []) (CAsgn "x" 1%Z); t_preds := []; t_locals := [] |};
+      {| t_id := 1%nat; t_body := CAsgn "y" (AVar "x"); t_preds := []; t_locals := [] |} ] 4 0%nat = false.
+Proof. reflexivity. Qed.
 
 (* ================================================================= *)
 (** * 2. The Swap Step for the Running Example *)
@@ -274,9 +346,21 @@ Qed.
                      JobGen passes by value only variables the subtree does
                      not write ([build_args_ro]), so copies stay exact.
 
-    Assumed, not proved: (A1) and (A2) are semantic.  Syntactic sufficient
-    conditions (spawning tasks touch only their frame, or variables no
-    other job touches, after their first newJob) are stated in the paper
-    but not mechanized.  Not modeled: a job that writes a by-value copy
+    Footprint.v      (A1) from a syntactic condition ([spawn_ok_all]):
+                     after its first newJob, a task reads nothing a task
+                     it can spawn writes, and writes nothing such a task
+                     reads or writes, outside that task's frame.  Then the
+                     sequential run without the (A1) premise is a [dfs]
+                     ([dfs_free_dfs]).  The condition is decidable
+                     ([spawn_ok_allb_sound]); the running example meets it
+                     ([mot_spawn_ok]).
+
+    Assumed, not proved: (A2) is semantic.  It does not follow from the
+    syntactic condition alone: the model's dependence hypotheses compare
+    jobs by their effect on the shared state ([runs_seq] runs code without
+    newJob), so two jobs may count as commuting while one changes a value
+    the other passes to a newJob.  Proving (A2) needs those hypotheses to
+    compare spawned jobs as well, and the linearization and program-order
+    proofs to carry them.  Not modeled: a job that writes a by-value copy
     (2d-array, psdswp pass q and the job mutates it); JobGen does not pass
-    such variables, so these benchmarks fall outside (A1). *)
+    such variables, so these benchmarks fall outside the theorem. *)
