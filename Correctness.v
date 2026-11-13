@@ -10,14 +10,15 @@
       order.  Proved; serializability ([contiguous]) is the paper's
       assumption that lock synthesis admits only serializable interleavings.
 
-    Part C (Canonicalization): that order can be rearranged into the
-      program order without changing the shared state on Vars_gl.  The
-      swap step for two NCB jobs whose condition holds is
-      [two_job_comm], from Def. Valid.  The remaining steps are listed
-      in §3.
+    Part C (Canonicalization, ProgramOrder.v [program_order_ncb]): that
+      order can be taken to be program order.  Proved, from valid and
+      stable entries (the static checks), complete wait sets and an
+      independence assumption on the dependence analysis.  What remains
+      is that program order is the sequential run of the inlined program
+      (§3).
 
-    This file states Part B as the main theorem and instantiates the swap
-    step for the running example. *)
+    This file states Part C as the main theorem, Part B as [serializable],
+    and instantiates the swap step for the running example. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -25,6 +26,7 @@ From Stdlib Require Import ZArith.ZArith.
 From Stdlib Require Import Lists.List.
 From Stdlib Require Import Bool.Bool.
 From Stdlib Require Import Sorting.Permutation.
+From Stdlib Require Import Sorting.Sorted.
 Import ListNotations.
 
 Require Import Language.
@@ -32,17 +34,58 @@ Require Import Commutativity.
 Require Import Examples.
 Require Import Jobs.
 Require Import Linearization.
+Require Import Stability.
+Require Import ProgramOrder.
 
 Open Scope string_scope.
 
 (* ================================================================= *)
-(** * 1. Main Theorem (Part B) *)
+(** * 1. Main Theorem (Parts B and C) *)
 (* ================================================================= *)
 
-(** Every complete serializable execution of the scheduler, from a
-    configuration with distinct job ids, has the same final shared state
-    as running the execution's jobs one at a time, in some order. *)
-Theorem main_theorem : forall spec cfg_init es cfg_fin,
+(** Every complete serializable execution of the scheduler ends in the
+    shared state obtained by running its jobs one at a time in program
+    order ([before]).
+
+    [B] lists the jobs that take a local step, with the configuration at
+    their first step.  The assumptions are:
+    - [Hvalid], [Hstable]: every entry of the specification is valid
+      (Def. Valid) and the entries are stable (Def. stable), for the NCB
+      [nb t] that the jobs of task t run.  These are the static checks.
+    - [waits_complete]: the wait sets are complete (soundness of the
+      dependence analysis and of the order dependences).
+    - Independent jobs commute and do not change each other's conditions.
+    - Each job terminates when run alone. *)
+Theorem main_theorem :
+  forall (spec : sched_spec) (before : job -> job -> Prop) (G : is_global) (nb : task_id -> ncb),
+  (forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' -> before a b -> before a' b') ->
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  forall (Hvalid : forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t'))
+         (Hstable : forall tx ta tb φax φbx φba,
+            sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+            sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba),
+  forall cfg es cfg' B,
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous es -> ids_fresh cfg ->
+  blk spec [] cfg es cfg' B -> waits_complete spec before B ->
+  let U := map fst B in
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  (forall a b s s1 s2, In a U -> In b U -> indep_s spec a b ->
+     runs_seq [a; b] s s1 -> runs_seq [b; a] s s2 -> s1 = s2) ->
+  (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
+     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
+  (forall j s, In j U -> exists s', runs_seq [j] s s') ->
+  forall can, Permutation U can -> StronglySorted before can ->
+  runs_seq can (c_gstate cfg) (c_gstate cfg').
+Proof.
+  intros spec before G nb Hbj Hds Hvalid Hstable.
+  exact (program_order_ncb spec before Hbj Hds G nb Hvalid Hstable).
+Qed.
+
+(** Part B alone: serializability.  Every complete serializable execution,
+    from a configuration with distinct job ids, has the same final shared
+    state as running the execution's jobs one at a time, in some order. *)
+Theorem serializable : forall spec cfg_init es cfg_fin,
   complete_trace spec cfg_init es cfg_fin ->
   contiguous es ->
   ids_fresh cfg_init ->
