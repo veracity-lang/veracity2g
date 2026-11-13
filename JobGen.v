@@ -69,9 +69,13 @@ Fixpoint erase (c : tcmd) : cmd :=
   | TNCB _ l ps c1 => CNCB l ps (erase c1)
   end.
 
-(* GetDataDependences: the arguments passed by value to a new job.  For
-   an NCB these are its parameters; otherwise the scalar variables read
-   (arrays are shared memory and are not copied). *)
+(* GetDataDependences: the arguments passed by value to a new job, given
+   the carved subtree (with its descendants).  For an NCB these are its
+   parameters; otherwise the scalar variables it reads (arrays are shared
+   memory and are not copied).  A variable that the subtree writes is not
+   passed: it stays shared, so the writes are seen by the code that runs
+   after the subtree, as in the sequential program.  Hence no job, nor any
+   of its descendants, writes a variable it received by value. *)
 Fixpoint reads_a (a : aexp) : list var :=
   match a with
   | ANum _ => []
@@ -108,7 +112,8 @@ Fixpoint dedup (xs : list var) : list var :=
   | x :: xs' => x :: filter (fun y => negb (String.eqb y x)) (dedup xs')
   end.
 
-Definition deps (c : cmd) : list var := dedup (reads c).
+Definition deps (c : cmd) : list var :=
+  dedup (filter (fun x => negb (memb x (writes c))) (reads c)).
 (* END jobgen:defs *)
 
 (* ================================================================= *)
@@ -118,28 +123,29 @@ Definition deps (c : cmd) : list var := dedup (reads c).
 (* BEGIN jobgen:recon *)
 (* [recon v c = (body, tasks)]: the code of [c] as seen from a task of
    vertex [v].  A node of another vertex [w] is carved out: it becomes
-   newJob(w, deps), and the task (w, its reconstruction) is added. *)
-Definition carve (v w : vertex) (node : cmd) (ts : list (vertex * cmd))
+   newJob(w, deps), where deps are computed on the original subtree [sub],
+   and the task (w, its reconstruction) is added. *)
+Definition carve (v w : vertex) (node sub : cmd) (ts : list (vertex * cmd))
   : cmd * list (vertex * cmd) :=
-  if Nat.eqb w v then (node, ts) else (CNewJob w (deps node), ts ++ [(w, node)]).
+  if Nat.eqb w v then (node, ts) else (CNewJob w (deps sub), ts ++ [(w, node)]).
 
 Fixpoint recon (v : vertex) (c : tcmd) : cmd * list (vertex * cmd) :=
   match c with
   | TSkip => (SKIP, [])
-  | TAsgn w x a => carve v w (x ::= a) []
-  | TStore w a i e => carve v w (CStore a i e) []
+  | TAsgn w x a => carve v w (x ::= a) (x ::= a) []
+  | TStore w a i e => carve v w (CStore a i e) (CStore a i e) []
   | TSeq w c1 c2 =>
       let (b1, t1) := recon w c1 in
       let (b2, t2) := recon w c2 in
-      carve v w (b1 ;; b2) (t1 ++ t2)
+      carve v w (b1 ;; b2) (erase c1 ;; erase c2) (t1 ++ t2)
   | TIf w b c1 c2 =>
       let (b1, t1) := recon w c1 in
       let (b2, t2) := recon w c2 in
-      carve v w (CIf b b1 b2) (t1 ++ t2)
+      carve v w (CIf b b1 b2) (CIf b (erase c1) (erase c2)) (t1 ++ t2)
   | TWhile w b c1 =>
       let (b1, t1) := recon w c1 in
-      carve v w (CWhile b b1) t1
-  | TNCB w l ps c1 => carve v w (CNCB l ps (erase c1)) []
+      carve v w (CWhile b b1) (CWhile b (erase c1)) t1
+  | TNCB w l ps c1 => carve v w (CNCB l ps (erase c1)) (CNCB l ps (erase c1)) []
   end.
 
 (* buildJobGenProg: the Init task's body and the other tasks. *)
@@ -200,21 +206,21 @@ Proof.
     + apply IH; assumption.
 Qed.
 
-Lemma carve_inlines : forall T v w node ts d,
-  (forall x y, In (x, y) (snd (carve v w node ts)) -> lookup T x = Some y) ->
+Lemma carve_inlines : forall T v w node sub ts d,
+  (forall x y, In (x, y) (snd (carve v w node sub ts)) -> lookup T x = Some y) ->
   inlines T node d ->
-  inlines T (fst (carve v w node ts)) d.
+  inlines T (fst (carve v w node sub ts)) d.
 Proof.
-  intros T v w node ts d HT Hn. unfold carve in *.
+  intros T v w node sub ts d HT Hn. unfold carve in *.
   destruct (Nat.eqb w v); simpl in *; [exact Hn |].
   apply IN_NewJob with node; [| exact Hn].
   apply HT. apply in_or_app. right. left. reflexivity.
 Qed.
 
-Lemma carve_tasks : forall v w node ts x y,
-  In (x, y) ts -> In (x, y) (snd (carve v w node ts)).
+Lemma carve_tasks : forall v w node sub ts x y,
+  In (x, y) ts -> In (x, y) (snd (carve v w node sub ts)).
 Proof.
-  intros v w node ts x y H. unfold carve. destruct (Nat.eqb w v); simpl;
+  intros v w node sub ts x y H. unfold carve. destruct (Nat.eqb w v); simpl;
     [exact H | apply in_or_app; left; exact H].
 Qed.
 
@@ -333,10 +339,11 @@ Definition mot_ast : tcmd :=
 
 (* The generated tasks, as in Fig. jobgenprog: Init spawns Task1 (the
    loop), which spawns one job of Task2 (f) and one of Task3 (g) per
-   iteration, passing i. *)
+   iteration, passing i.  The loop writes i, so Init does not pass it: the
+   loop's i stays shared, and only the NCBs get a copy. *)
 Example mot_build :
   build mot_ast =
-  ("i" ::= 0%Z ;; CNewJob 1 ["i"; "size"],
+  ("i" ::= 0%Z ;; CNewJob 1 ["size"],
    [ (2%nat, ncb_cmd (mot_f calc));
      (3%nat, ncb_cmd (mot_g compute calc2 calc3));
      (1%nat, WHILE "i" < "size" DO
@@ -367,7 +374,7 @@ Example mot_fork : forall s_gl,
   exists e cfg',
   config_step {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => true |}
     {| c_running := [{| j_jid := 0%nat; j_tid := 0%nat; j_frame := [];
-                        j_lstate := s_gl; j_body := CNewJob 1 ["i"; "size"] |}];
+                        j_lstate := s_gl; j_body := CNewJob 1 ["size"] |}];
        c_waiting := []; c_gstate := s_gl;
        c_tasks := to_tasks (fun _ => []) mot_locals mot_ast; c_next := 1%nat;
        c_over := fun _ => [] |}
@@ -385,14 +392,15 @@ End Motivation.
 
 (* BEGIN jobgen:figex *)
 (* Fig. reconstruct-ex: a vertex owns n3..n6, and the subtree n7 belongs
-   to another vertex, so n7 becomes a newJob in Task_i. *)
+   to another vertex, so n7 becomes a newJob in Task_i.  It reads y and z
+   but writes z, so only y is passed by value. *)
 Definition fig_ast : tcmd :=
   TSeq 1 (TIf 1 ("x" < 0%Z) (TAsgn 1 "y" 1%Z) (TAsgn 1 "y" 2%Z))
          (TSeq 2 (TAsgn 2 "z" ("y" + 1)%ncb) (TAsgn 2 "w" "z")).
 
 Example fig_recon :
   recon 1 fig_ast =
-  (IF "x" < 0%Z THEN "y" ::= 1%Z ELSE "y" ::= 2%Z END ;; CNewJob 2 ["y"; "z"],
+  (IF "x" < 0%Z THEN "y" ::= 1%Z ELSE "y" ::= 2%Z END ;; CNewJob 2 ["y"],
    [(2%nat, "z" ::= "y" + 1 ;; "w" ::= "z")]).
 Proof. reflexivity. Qed.
 (* END jobgen:figex *)
