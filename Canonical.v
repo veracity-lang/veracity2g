@@ -163,13 +163,52 @@ Proof.
     + exact (proj2 (runs_seq_cons _ _ _ _) (ex_intro _ t (conj Rw Rrest))).
 Qed.
 
+(** A condition that no state can falsify once it holds. *)
+Definition fixedc (w y : job) : Prop := forall s s', cond w y s -> cond w y s'.
+
+(** [w] runs before the jobs [os] when it is independent of each, or its
+    condition for each holds and cannot change.  Then nothing else is
+    needed: as each job of [os] runs, [w]'s conditions for the others
+    stay true. *)
+Lemma g_overtake_fixed : forall os w s s1 s2,
+  incl (w :: os) U ->
+  (forall y, In y os -> indep w y \/ (cond w y s /\ fixedc w y)) ->
+  runs_seq (w :: os) s s1 -> runs_seq (os ++ [w]) s s2 -> s1 = s2.
+Proof.
+  induction os as [| m os IH]; intros w s s1 s2 Hin HA R1 R2.
+  - exact (runs_seq_det _ _ _ _ R1 R2).
+  - assert (Hw : In w U) by (apply Hin; left; reflexivity).
+    assert (Hm : In m U) by (apply Hin; right; left; reflexivity).
+    apply (runs_seq_app [w; m]) in R1 as [t [Rwm Rrest]].
+    destruct (Htot m s Hm) as [so Ro].
+    destruct (Htot w so Hw) as [u Rw].
+    assert (Rmw : runs_seq [m; w] s u)
+      by (apply (runs_seq_app [m] [w]); exists so; split; assumption).
+    assert (Ht : t = u).
+    { destruct (HA m (or_introl eq_refl)) as [Hi | [Hc _]].
+      - exact (Hcomm_indep w m s t u Hw Hm Hi Rwm Rmw).
+      - exact (Hcomm_cond w m s t u Hm Hw Hc Rwm Rmw). }
+    subst u.
+    apply runs_seq_cons in R2 as [so' [Ro' R2]].
+    rewrite (runs_seq_det _ _ _ _ Ro' Ro) in R2.
+    apply (IH w so s1 s2).
+    + intros y [<- | Hy]; [exact Hw | apply Hin; right; right; exact Hy].
+    + intros y Hy. destruct (HA y (or_intror Hy)) as [Hi | [Hc Hf]];
+        [left; exact Hi | right; split; [exact (Hf s so Hc) | exact Hf]].
+    + exact (proj2 (runs_seq_cons _ _ _ _) (ex_intro _ t (conj Rw Rrest))).
+    + exact R2.
+Qed.
+
 (* ================================================================= *)
 (** * 3. Sorting into Program Order *)
 (* ================================================================= *)
 
 (** The facts at a job p's first local step, in shared state s, about the
-    jobs M that run after it. *)
+    jobs M that run after it: each job of M that precedes p is
+    independent of p or has a condition with p that holds and cannot
+    change; or the facts of [g_overtake]. *)
 Definition facts_at (p : job) (M : list job) (s : state) : Prop :=
+  (forall y, In y M -> before y p -> indep p y \/ (cond p y s /\ fixedc p y)) \/
   exists Ov Cl : job -> Prop,
     (forall y, Ov y -> Cl y) /\
     (forall y, In y M -> before y p -> indep p y \/ (Ov y /\ cond p y s)) /\
@@ -245,10 +284,13 @@ Proof.
     assert (Hpu : runs_seq (p :: A) s u)
       by (apply runs_seq_cons; exists sp; split; assumption).
     assert (Hu : u = u').
-    { destruct Hfa as [Ov [Cl [HOC [HA1 [HA2 HA3]]]]].
-      assert (HAM : forall y, In y A -> In y M)
+    { assert (HAM : forall y, In y A -> In y M)
         by (intros y Hy; apply (Permutation_in _ (Permutation_sym PAB)); apply in_or_app; left; exact Hy).
       assert (HAb : forall y, In y A -> before y p) by (intros y Hy; apply HAp; [exact Hy | left; reflexivity]).
+      destruct Hfa as [HF | [Ov [Cl [HOC [HA1 [HA2 HA3]]]]]].
+      { refine (g_overtake_fixed A p s u u' _ _ Hpu RAp).
+        - intros y [<- | Hy]; [apply Hin; left; reflexivity | apply HMU; apply HAM; exact Hy].
+        - intros y Hy. exact (HF y (HAM y Hy) (HAb y Hy)). }
       refine (g_overtake A p s Ov Cl u u' _ SA _ HOC _ _ _ Hpu RAp).
       - intros y [<- | Hy]; [apply Hin; left; reflexivity | apply HMU; apply HAM; exact Hy].
       - apply NoDup_app_remove_r in HndAB. exact HndAB.

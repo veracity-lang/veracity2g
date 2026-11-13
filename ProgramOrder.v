@@ -454,7 +454,7 @@ Proof.
   intros B Hwc S cfg es cfg' HB Hfresh pre p c post E.
   destruct (blk_suffix _ _ _ _ _ HB Hfresh pre p c post E)
     as [Hfc [[cfg2 Hstep] [Hp [S' [es' Hsuf]]]]].
-  destruct (local_still_ok _ _ _ _ Hstep Hp Hfc) as [jr1 [jr2 [Erun [Ok1 [Ok2 Ok3]]]]].
+  destruct (local_still_ok _ _ _ _ Hstep Hp Hfc) as [jr1 [jr2 [Erun [Ok1 OkF]]]].
   set (others := jr1 ++ jr2 ++ map fst (c_waiting c)) in *.
   pose proof (blk_nodup _ _ _ _ _ _ Hsuf) as Hnd. simpl in Hnd.
   apply NoDup_cons_iff in Hnd as [Hpn Hnd].
@@ -482,6 +482,27 @@ Proof.
   assert (Hpc : In p (all_jobs c)) by (unfold all_jobs; apply in_or_app; left; exact Hp).
   assert (Hdec : forall a b, indep_s a b \/ sp_dep spec a b = true \/ sp_dep spec b a = true).
   { intros a b. unfold indep_s. destruct (sp_dep spec a b), (sp_dep spec b a); auto. }
+  destruct OkF as [Fix | [Ok2 Ok3]].
+  { (* every condition of p for a job it overtook reads only parameters *)
+    left. intros y Hy Hb. destruct (Hdec p y) as [Hi | Hd]; [left; exact Hi | right].
+    assert (Hd' : sp_dep spec y p = true \/ sp_dep spec p y = true)
+      by (destruct Hd as [Hd | Hd]; [right | left]; exact Hd).
+    destruct (Hwc pre p c post E p Hpc (or_introl eq_refl) y Hy Hb Hd')
+      as [[a0 [Ha0 [Ea Hw]]] | [_ [w [Hw _]]]];
+      [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
+    destruct Hw as [Ho | [w [Hw _]]]; [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
+    assert (Ha0o : In a0 others) by (apply Hoth; [exact Ha0 | rewrite Ea; exact (Hnp y Hy)]).
+    assert (Ho' : In (j_jid a0) (c_over c (j_jid p))) by (rewrite Ea; exact Ho).
+    pose proof (Hview y a0 Hy Ha0 Ea) as Sy.
+    destruct (Fix a0 Ha0o Ho') as [ψ [Hψ Hng]].
+    destruct Sy as [_ [Et _]].
+    split.
+    - destruct (Ok1 a0 Ha0o Ho') as [φ [H1 H2]].
+      apply (cond_same p p a0 y); [apply same_refl | exact (Hview y a0 Hy Ha0 Ea) | exists φ; split; assumption].
+    - intros s1 s2 [φ [H1 H2]]. exists φ. split; [exact H1 |].
+      rewrite <- Et in H1. rewrite Hψ in H1. injection H1 as <-.
+      rewrite <- H2. apply cond_eval_nogl. exact Hng. }
+  right.
   exists (fun y => exists y0, In y0 others /\ j_jid y0 = j_jid y /\ In (j_jid y) (c_over c (j_jid p))).
   exists (fun y => exists y0, j_jid y0 = j_jid y /\ in_closure (c_over c) (c_waiting c) others p y0).
   split; [| split; [| split]].

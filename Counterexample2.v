@@ -195,7 +195,10 @@ Definition c2_ov : job_id -> list job_id := upd_over (fun _ => []) 3 [2; 1].
 Theorem c2_blocked : forall s,
   ~ still_ok c2_spec s c2_job_g ([] ++ [] ++ map fst c2_jw) c2_jw c2_ov.
 Proof.
-  intros s [_ [H _]].
+  intros s [_ [Fix | [H _]]].
+  { (* g's condition for f reads arr[0], so it is not parameter-only *)
+    destruct (Fix (c2_job_f 1) ltac:(simpl; tauto) ltac:(vm_compute; tauto)) as [φ [Hφ Hn]].
+    vm_compute in Hφ. injection Hφ as <-. vm_compute in Hn. discriminate. }
   assert (Hf : in_closure c2_ov c2_jw ([] ++ [] ++ map fst c2_jw) c2_job_g (c2_job_f 1)).
   { apply cl_over; [simpl; tauto | vm_compute; tauto]. }
   assert (Hy : in_closure c2_ov c2_jw ([] ++ [] ++ map fst c2_jw) c2_job_g c2_job_y).

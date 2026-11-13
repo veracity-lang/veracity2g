@@ -190,6 +190,45 @@ Record sched_spec : Type := {
   sp_dep  : job -> job -> bool
 }.
 
+(** A condition that reads only the two jobs' parameters: its value
+    does not depend on the shared state. *)
+Definition cvar_nogl (v : cvar) : bool := match v with VGl _ => false | _ => true end.
+
+Fixpoint cexp_nogl (e : cexp) : bool :=
+  match e with
+  | CENum _ => true
+  | CEVar v => cvar_nogl v
+  | CEArr _ _ => false
+  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 =>
+      cexp_nogl e1 && cexp_nogl e2
+  end.
+
+Fixpoint cond_nogl (φ : cond) : bool :=
+  match φ with
+  | CTrue => true
+  | CNot p => cond_nogl p
+  | CAnd p q | COr p q => cond_nogl p && cond_nogl q
+  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cexp_nogl e1 && cexp_nogl e2
+  end.
+
+Lemma ceval_nogl : forall e g1 g2 sf sg, cexp_nogl e = true -> ceval g1 sf sg e = ceval g2 sf sg e.
+Proof.
+  induction e; simpl; intros g1 g2 sf sg H; try reflexivity; try discriminate;
+    try (apply andb_true_iff in H as [H1 H2]; rewrite (IHe1 g1 g2 sf sg H1), (IHe2 g1 g2 sf sg H2); reflexivity).
+  destruct c; simpl in *; [discriminate | reflexivity | reflexivity].
+Qed.
+
+Lemma cond_eval_nogl : forall φ g1 g2 sf sg, cond_nogl φ = true ->
+  cond_eval g1 sf sg φ = cond_eval g2 sf sg φ.
+Proof.
+  induction φ; simpl; intros g1 g2 sf sg H; try reflexivity;
+    try (rewrite (IHφ g1 g2 sf sg H); reflexivity);
+    try (apply andb_true_iff in H as [H1 H2];
+         first [rewrite (IHφ1 g1 g2 sf sg H1), (IHφ2 g1 g2 sf sg H2)
+               | rewrite (ceval_nogl c g1 g2 sf sg H1), (ceval_nogl c0 g1 g2 sf sg H2)];
+         reflexivity).
+Qed.
+
 (** Two jobs a waiting job has overtaken must be unordered with respect to
     each other: independent, or with their own condition holding in both
     orientations (Counterexample.v shows why). *)
@@ -219,17 +258,24 @@ Inductive in_closure (ov : job_id -> list job_id) (jw : list (job * wset))
       In j others -> In (j_jid j) (ov (j_jid m)) -> in_closure ov jw others w j.
 
 (** Overtaking is still justified for job j in shared state g: its
-    condition holds for each job it overtook that still exists, the jobs
-    of its closure are pairwise unordered, and none of them is still
-    waiting for a task whose jobs may not exist yet. *)
+    condition holds for each job it overtook that still exists, and
+    either each of these conditions reads only the two jobs' parameters
+    ([fixed_over]: no job can change them), or the jobs of its closure
+    are pairwise unordered and none of them is still waiting for a task
+    whose jobs may not exist yet. *)
+Definition fixed_over (j : job) (others : list job) (ov : job_id -> list job_id) : Prop :=
+  forall j2, In j2 others -> In (j_jid j2) (ov (j_jid j)) ->
+    exists φ, sp_cond spec (j_tid j) (j_tid j2) = Some φ /\ cond_nogl φ = true.
+
 Definition still_ok (g : state) (j : job) (others : list job) (jw : list (job * wset))
                     (ov : job_id -> list job_id) : Prop :=
   (forall j2, In j2 others -> In (j_jid j2) (ov (j_jid j)) ->
      exists φ, sp_cond spec (j_tid j) (j_tid j2) = Some φ /\
                cond_eval g (j_lstate j) (j_lstate j2) φ = true) /\
-  (forall j1 j2, in_closure ov jw others j j1 -> in_closure ov jw others j j2 ->
-     j_jid j1 <> j_jid j2 -> unordered spec g j1 j2) /\
-  (forall m wm, in_closure ov jw others j m -> In (m, wm) jw -> ws_tasks wm = []).
+  (fixed_over j others ov \/
+   ((forall j1 j2, in_closure ov jw others j j1 -> in_closure ov jw others j j2 ->
+       j_jid j1 <> j_jid j2 -> unordered spec g j1 j2) /\
+    (forall m wm, in_closure ov jw others j m -> In (m, wm) jw -> ws_tasks wm = []))).
 
 Lemma closure_nil : forall ov jw others w j,
   ov (j_jid w) = [] -> ~ in_closure ov jw others w j.
@@ -243,7 +289,7 @@ Qed.
 Lemma still_ok_nil : forall g j others jw ov,
   ov (j_jid j) = [] -> still_ok g j others jw ov.
 Proof.
-  intros g j others jw ov H. split; [| split].
+  intros g j others jw ov H. split; [| right; split].
   - intros j2 _ Hj. rewrite H in Hj. contradiction.
   - intros j1 j2 Hc. exfalso. exact (closure_nil _ _ _ _ _ H Hc).
   - intros m wm Hc. exfalso. exact (closure_nil _ _ _ _ _ H Hc).

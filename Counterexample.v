@@ -252,7 +252,7 @@ Proof.
               ltac:(discriminate)
               [] job_g [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
               s0 [] 3 ov2 eq_refl eq_refl) as [m1 [l1 Tg]].
-  { split; [| split].
+  { split; [| right; split].
     - intros j2 Hj2 _. exists φ_cx. simpl in Hj2.
       destruct Hj2 as [<- | [<- | []]]; (split; [reflexivity | vm_compute; reflexivity]).
     - intros. left. split; reflexivity.
