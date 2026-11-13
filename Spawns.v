@@ -134,13 +134,84 @@ with pre_runs : list job -> state -> state -> list job -> Prop :=
   | PRs_Cons : forall c cs g g1 g2 l1 l2,
       pre_run c g g1 l1 -> pre_runs cs g1 g2 l2 -> pre_runs (c :: cs) g g2 (l1 ++ l2).
 
-(** Pre-order runs are deterministic.  (Routine, from [step_det]: a run
-    to SKIP and a run to a newJob from the same configuration cannot both
-    exist, and two runs to a newJob stop at the same one.) *)
-Lemma pre_run_unique : forall j j' g g1 g2 l1 l2,
-  jview j = jview j' -> pre_run j g g1 l1 -> pre_run j' g g2 l2 ->
-  g1 = g2 /\ map jview l1 = map jview l2.
-Admitted.
+(** A command at a newJob takes no step: the scheduler forks it. *)
+Lemma head_newjob_stuck : forall c t args rest s c' s',
+  head_newjob c = Some (t, args, rest) -> ~ ⟨ c , s ⟩ ↝ ⟨ c' , s' ⟩.
+Proof.
+  intros c. induction c; simpl; intros t args rest st c' st' H Hs; try discriminate.
+  - destruct (head_newjob c1) as [[[t1 a1] r1] |] eqn:E; [| discriminate].
+    inversion Hs; subst.
+    + eapply IHc1; [reflexivity | eassumption].
+    + discriminate.
+  - inversion Hs.
+Qed.
+
+(** Two runs from the same configuration to configurations without a
+    step end in the same one. *)
+Lemma multi_stuck_det : forall c s c1 s1 c2 s2,
+  ⟨ c , s ⟩ ↝* ⟨ c1 , s1 ⟩ -> ⟨ c , s ⟩ ↝* ⟨ c2 , s2 ⟩ ->
+  (forall c' s', ~ ⟨ c1 , s1 ⟩ ↝ ⟨ c' , s' ⟩) ->
+  (forall c' s', ~ ⟨ c2 , s2 ⟩ ↝ ⟨ c' , s' ⟩) ->
+  c1 = c2 /\ s1 = s2.
+Proof.
+  intros c s c1 s1 c2 s2 H1. revert c2 s2.
+  induction H1 as [c s | ca sa cb sb cc sc Hstep Hmulti IH]; intros c2 s2 H2 N1 N2.
+  - inversion H2 as [| ? ? c' s' ? ? Hs]; subst; [split; reflexivity |].
+    exfalso. exact (N1 _ _ Hs).
+  - inversion H2 as [| ? ? c' s' ? ? Hs Hm]; subst.
+    + exfalso. exact (N2 _ _ Hstep).
+    + destruct (step_det _ _ _ _ _ _ Hstep Hs) as [<- <-]. exact (IH _ _ Hm N1 N2).
+Qed.
+
+Lemma skip_stuck : forall s c' s', ~ ⟨ SKIP , s ⟩ ↝ ⟨ c' , s' ⟩.
+Proof. intros s c' s' H. inversion H. Qed.
+
+(** A block ends in one state and spawns one list of children. *)
+Lemma run_body_det : forall c s s1 s2 K1 K2,
+  run_body c s s1 K1 -> run_body c s s2 K2 -> s1 = s2 /\ K1 = K2.
+Proof.
+  intros c s s1 s2 K1 K2 H1. revert s2 K2.
+  induction H1 as [c s s1 R1 | c s b1 sb1 tid1 args1 rest1 t1 s1 K1 R1 Hh1 Ht1 H1 IH];
+    intros s2 K2 H2;
+    inversion H2 as [? ? ? R2 | ? ? b2 sb2 tid2 args2 rest2 t2 ? K2' R2 Hh2 Ht2 H2']; subst.
+  - split; [exact (multi_skip_det _ _ _ _ R1 R2) | reflexivity].
+  - exfalso. destruct (multi_stuck_det _ _ _ _ _ _ R1 R2 (skip_stuck _)
+                        (fun c' s' => head_newjob_stuck _ _ _ _ _ c' s' Hh2)) as [<- _].
+    discriminate.
+  - exfalso. destruct (multi_stuck_det _ _ _ _ _ _ R1 R2
+                        (fun c' s' => head_newjob_stuck _ _ _ _ _ c' s' Hh1) (skip_stuck _))
+      as [-> _].
+    discriminate.
+  - destruct (multi_stuck_det _ _ _ _ _ _ R1 R2
+                (fun c' s' => head_newjob_stuck _ _ _ _ _ c' s' Hh1)
+                (fun c' s' => head_newjob_stuck _ _ _ _ _ c' s' Hh2)) as [<- <-].
+    rewrite Hh1 in Hh2. injection Hh2 as <- <- <-.
+    rewrite Ht1 in Ht2. injection Ht2 as <-.
+    destruct (IH _ _ H2') as [<- <-]. split; reflexivity.
+Qed.
+
+Scheme pre_run_mut := Induction for pre_run Sort Prop
+  with pre_runs_mut := Induction for pre_runs Sort Prop.
+
+(** Pre-order runs are deterministic. *)
+Lemma pre_run_unique : forall j g g1 g2 l1 l2,
+  pre_run j g g1 l1 -> pre_run j g g2 l2 -> g1 = g2 /\ l1 = l2.
+Proof.
+  intros j g g1 g2 l1 l2 H1. revert g2 l2.
+  apply (pre_run_mut
+           (fun j g g1 l1 _ => forall g2 l2, pre_run j g g2 l2 -> g1 = g2 /\ l1 = l2)
+           (fun cs g g1 l1 _ => forall g2 l2, pre_runs cs g g2 l2 -> g1 = g2 /\ l1 = l2));
+    [| | | exact H1].
+  - intros j0 g0 s' cs g' subs Hb _ IH g2 l2 H2.
+    inversion H2 as [? ? s'' cs' ? subs' Hb' Hs']; subst.
+    destruct (run_body_det _ _ _ _ _ _ Hb Hb') as [<- <-].
+    destruct (IH _ _ Hs') as [<- <-]. split; reflexivity.
+  - intros g0 g2 l2 H2. inversion H2; subst. split; reflexivity.
+  - intros c cs g0 ga gb la lb _ IHc _ IHcs g2 l2 H2.
+    inversion H2 as [| ? ? ? ga' ? la' lb' Hc' Hcs']; subst.
+    destruct (IHc _ _ Hc') as [<- <-]. destruct (IHcs _ _ Hcs') as [<- <-].
+    split; reflexivity.
+Qed.
 
 (** (A1') The sequential run is a pre-order run, under the syntactic
     condition of Footprint.v.  Generalizes [dfs_blocks] and
@@ -232,7 +303,7 @@ Proof.
     | exact Hf | exact HB | exact Hwc | exact Hncb | exact Hcomm | exact Hpres | exact Htot
     | exact Hpre |].
   pose proof (dfs_pre_run _ _ _ _ _ Hdff w Hot Hsp) as R2.
-  exact (proj1 (pre_run_unique _ _ _ _ _ _ _ _ eq_refl R1 R2)).
+  exact (proj1 (pre_run_unique _ _ _ _ _ _ _ R1 R2)).
 Qed.
 
 End Exec.
