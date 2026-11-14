@@ -46,6 +46,7 @@ From Stdlib Require Import Lists.List.
 From Stdlib Require Import Bool.Bool.
 From Stdlib Require Import Sorting.Permutation.
 From Stdlib Require Import Sorting.Sorted.
+From Stdlib Require Import Lia.
 Import ListNotations.
 
 Require Import Language.
@@ -485,7 +486,427 @@ Inductive preorder (F : job_id -> list job) : job -> list job -> Prop :=
          preorder F j (j :: concat subs).
 
 (* ================================================================= *)
-(** * 4. Executions Are Pre-order Runs *)
+(** * 4. Serializable Traces Linearize, Recording Forks (Part B') *)
+(* ================================================================= *)
+
+(** The first job to act (step or fork) in a trace. *)
+Fixpoint first_act (es : list event) : option job_id :=
+  match es with
+  | [] => None
+  | e :: es' => match actor e with Some a => Some a | None => first_act es' end
+  end.
+
+(** The forks of a trace, (parent id, new job). *)
+Fixpoint fork_pairs (es : list event) : list (job_id * job) :=
+  match es with
+  | [] => []
+  | EFork a c :: es' => (a, c) :: fork_pairs es'
+  | _ :: es' => fork_pairs es'
+  end.
+
+Definition acts (a : job_id) (es : list event) : Prop :=
+  exists e, In e es /\ actor e = Some a.
+
+Definition has_act (a : job_id) (es : list event) : bool :=
+  existsb (fun e => match actor e with Some b => Nat.eqb a b | None => false end) es.
+
+Lemma has_act_iff : forall a es, has_act a es = true <-> acts a es.
+Proof.
+  intros a es. unfold has_act, acts. rewrite existsb_exists. split.
+  - intros [e [He Hb]]. exists e. split; [exact He |].
+    destruct (actor e) as [b |]; [apply Nat.eqb_eq in Hb; subst; reflexivity | discriminate].
+  - intros [e [He Ha]]. exists e. split; [exact He | rewrite Ha; apply Nat.eqb_refl].
+Qed.
+
+Lemma first_act_acts : forall es a, first_act es = Some a -> acts a es.
+Proof.
+  induction es as [| e es IH]; simpl; intros a H; [discriminate |].
+  destruct (actor e) as [b |] eqn:Eb.
+  - injection H as ->. exists e. split; [left; reflexivity | exact Eb].
+  - destruct (IH a H) as [e' [Hin Ha]]. exists e'. split; [right; exact Hin | exact Ha].
+Qed.
+
+Lemma contiguous_f_tail : forall e es, contiguous_f (e :: es) -> contiguous_f es.
+Proof.
+  intros e es H pre mid post a e1 e2 E A1 A2.
+  apply (H (e :: pre) mid post a e1 e2); [rewrite E; reflexivity | exact A1 | exact A2].
+Qed.
+
+Lemma first_act_mid : forall mid a e post,
+  (forall e' b, In e' mid -> actor e' = Some b -> b = a) -> actor e = Some a ->
+  first_act (mid ++ e :: post) = Some a.
+Proof.
+  induction mid as [| e0 mid IH]; intros a e post H Ha; simpl; [rewrite Ha; reflexivity |].
+  destruct (actor e0) as [b |] eqn:Eb.
+  - f_equal. exact (H e0 b (or_introl eq_refl) Eb).
+  - apply IH; [intros e' b' Hin; apply H; right; exact Hin | exact Ha].
+Qed.
+
+(** If a job acts again later, its next action is the next action. *)
+Lemma contiguous_f_next : forall e es a,
+  contiguous_f (e :: es) -> actor e = Some a -> acts a es -> first_act es = Some a.
+Proof.
+  intros e es a H Ha [e2 [Hin A2]]. apply in_split in Hin as [mid [post ->]].
+  apply (first_act_mid _ _ _ _); [| exact A2].
+  intros e' b Hin' Hb. exact (H [] mid post a e e2 eq_refl Ha A2 e' b Hin' Hb).
+Qed.
+
+Lemma skip_multi : forall s c s', ⟨ SKIP , s ⟩ ↝* ⟨ c , s' ⟩ -> c = SKIP /\ s' = s.
+Proof.
+  intros s c s' H. inversion H as [| ? ? ? ? ? ? Hs]; subst; [split; reflexivity | inversion Hs].
+Qed.
+
+Section Lin.
+Variable T : task_list.
+
+Lemma run_body_skip : forall s s' K, run_body T SKIP s s' K -> s' = s /\ K = [].
+Proof.
+  intros s s' K H. inversion H as [? ? ? R | ? ? b' s1 ? ? ? ? ? ? R Hh]; subst.
+  - apply skip_multi_refl in R. split; [exact R | reflexivity].
+  - apply skip_multi in R as [-> ->]. discriminate.
+Qed.
+
+Lemma run_body_step : forall c s c' s' s'' K,
+  ⟨ c , s ⟩ ↝ ⟨ c' , s' ⟩ -> run_body T c' s' s'' K -> run_body T c s s'' K.
+Proof.
+  intros c s c' s' s'' K Hs H. inversion H; subst.
+  - constructor. econstructor; eassumption.
+  - econstructor; [econstructor; eassumption | eassumption | eassumption | eassumption].
+Qed.
+
+(** A job with nothing left to do can be inserted anywhere, and removed. *)
+Lemma runs_sp_insert : forall k pre post g g' K, j_body k = SKIP ->
+  runs_sp T (pre ++ post) g g' K -> runs_sp T (pre ++ k :: post) g g' K.
+Proof.
+  intros k pre. induction pre as [| j pre IH]; intros post g g' K Hs H; simpl in *.
+  - change K with (map (fun c => (j_jid k, c)) [] ++ K).
+    econstructor; [rewrite Hs; constructor; apply MS_Refl |]. rewrite merge_back. exact H.
+  - inversion H; subst. econstructor; [eassumption |]. apply IH; assumption.
+Qed.
+
+Lemma runs_sp_remove : forall k pre post g g' K, j_body k = SKIP ->
+  runs_sp T (pre ++ k :: post) g g' K -> runs_sp T (pre ++ post) g g' K.
+Proof.
+  intros k pre. induction pre as [| j pre IH]; intros post g g' K Hs H; simpl in *.
+  - inversion H as [| ? ? ? s' Kk ? K' Hb Hr]; subst. rewrite Hs in Hb.
+    apply run_body_skip in Hb as [-> ->]. rewrite merge_back in Hr. exact Hr.
+  - inversion H; subst. econstructor; [eassumption |]. apply IH; assumption.
+Qed.
+
+End Lin.
+
+(** The fork step, in detail. *)
+Lemma step_fork : forall spec cfg a c cfg2,
+  config_step spec cfg (EFork a c) cfg2 ->
+  exists j rest tid args body t,
+    Permutation (all_jobs cfg) (j :: rest) /\
+    Permutation (all_jobs cfg2)
+      ({| j_jid := j_jid j; j_tid := j_tid j; j_frame := j_frame j;
+          j_lstate := j_lstate j; j_body := body |} :: c :: rest) /\
+    j_jid j = a /\ head_newjob (j_body j) = Some (tid, args, body) /\
+    find_task (c_tasks cfg) tid = Some t /\
+    c = mk_child (c_next cfg) t args (merge (j_frame j) (j_lstate j) (c_gstate cfg)) /\
+    c_gstate cfg2 = c_gstate cfg /\ c_tasks cfg2 = c_tasks cfg /\ c_next cfg2 = S (c_next cfg).
+Proof.
+  intros spec cfg a c cfg2 H. inversion H; subst.
+  exists j, (jr1 ++ jr2 ++ map fst jw), tid, args, rest, t. aj.
+  repeat split; try reflexivity; try assumption.
+  - rewrite <- app_assoc. apply Permutation_sym, Permutation_middle.
+  - rewrite <- app_assoc, <- app_comm_cons. apply Permutation_sym.
+    apply Permutation_cons_app.
+    rewrite !(app_assoc jr1 jr2). apply Permutation_cons_app. reflexivity.
+Qed.
+
+(** A job that does not act in a complete trace is done. *)
+Lemma no_act_skip : forall spec cfg es cfg',
+  trace spec cfg es cfg' -> terminal cfg' ->
+  forall j, In j (all_jobs cfg) -> ~ acts (j_jid j) es -> j_body j = SKIP.
+Proof.
+  intros spec cfg es cfg' Htr. induction Htr as [cfg | cfg1 e cfg2 es cfg3 Hstep Htr IH];
+    intros Hterm j Hj Hno.
+  - destruct Hterm as [Hr Hw]. unfold all_jobs in Hj. rewrite Hr, Hw in Hj. contradiction.
+  - pose proof (step_shape _ _ _ _ Hstep) as [_ Hs].
+    assert (Hno' : ~ acts (j_jid j) es)
+      by (intros [e' [Hin Ha]]; apply Hno; exists e'; split; [right; exact Hin | exact Ha]).
+    destruct e as [a | a | a | a b | a | a c].
+    + destruct Hs as [k [k' [rest [P1 [P2 [E1 _]]]]]].
+      apply (Permutation_in _ P1) in Hj as [<- | Hj].
+      * exfalso. apply Hno. exists (ELocal a). split; [left; reflexivity | simpl; congruence].
+      * apply IH; [exact Hterm | | exact Hno'].
+        apply (Permutation_in _ (Permutation_sym P2)). right. exact Hj.
+    + destruct Hs as [k [rest [P1 [E [_ [Hb _]]]]]].
+      apply (Permutation_in _ P1) in Hj as [<- | Hj]; [exact Hb |].
+      apply IH; [exact Hterm | rewrite E; exact Hj | exact Hno'].
+    + destruct Hs as [P _]. apply IH; [exact Hterm | apply (Permutation_in _ P); exact Hj | exact Hno'].
+    + destruct Hs as [P _]. apply IH; [exact Hterm | apply (Permutation_in _ P); exact Hj | exact Hno'].
+    + destruct Hs as [P _]. apply IH; [exact Hterm | apply (Permutation_in _ P); exact Hj | exact Hno'].
+    + destruct Hs as [k [k' [rest [P1 [P2 [E1 _]]]]]].
+      apply (Permutation_in _ P1) in Hj as [<- | Hj].
+      * exfalso. apply Hno. exists (EFork a c). split; [left; reflexivity | simpl; congruence].
+      * apply IH; [exact Hterm | | exact Hno'].
+        apply (Permutation_in _ (Permutation_sym P2)). right. right. exact Hj.
+Qed.
+
+(** A job id that acts later is a current job or not yet allocated. *)
+Lemma act_ids : forall spec cfg es cfg',
+  trace spec cfg es cfg' ->
+  forall a, acts a es -> In a (jids cfg) \/ (c_next cfg <= a)%nat.
+Proof.
+  intros spec cfg es cfg' Htr. induction Htr as [cfg | cfg1 e cfg2 es cfg3 Hstep Htr IH];
+    intros x [e0 [Hin Ha]]; [contradiction |].
+  pose proof (step_shape _ _ _ _ Hstep) as [_ Hs]. unfold jids in *.
+  destruct Hin as [He | Hin].
+  - subst e0. left. destruct e as [a | a | a | a b | a | a c]; simpl in Ha; try discriminate;
+      injection Ha as <-.
+    + destruct Hs as [k [k' [rest [P1 [_ [E1 _]]]]]].
+      rewrite <- E1. apply in_map. apply (Permutation_in _ (Permutation_sym P1)). left. reflexivity.
+    + destruct Hs as [k [k' [rest [P1 [_ [E1 _]]]]]].
+      rewrite <- E1. apply in_map. apply (Permutation_in _ (Permutation_sym P1)). left. reflexivity.
+  - assert (IH' := IH x (ex_intro _ e0 (conj Hin Ha))).
+    destruct e as [a | a | a | a b | a | a c].
+    + destruct Hs as [k [k' [rest [P1 [P2 [E1 [E2 [_ [_ [_ [_ En]]]]]]]]]]].
+      rewrite En in IH'. destruct IH' as [IH' | IH']; [left | right; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply (Permutation_in _ P2) in Hm.
+      destruct Hm as [<- | Hm].
+      * rewrite E2, <- E1. apply in_map.
+        apply (Permutation_in _ (Permutation_sym P1)). left. reflexivity.
+      * apply in_map. apply (Permutation_in _ (Permutation_sym P1)). right. exact Hm.
+    + destruct Hs as [k [rest [P1 [E [_ [_ [_ En]]]]]]].
+      rewrite En, E in IH'. destruct IH' as [IH' | IH']; [left | right; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply in_map.
+      apply (Permutation_in _ (Permutation_sym P1)). right. exact Hm.
+    + destruct Hs as [P [_ En]]. rewrite En in IH'. destruct IH' as [IH' | IH']; [left | right; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply in_map. apply (Permutation_in _ (Permutation_sym P)). exact Hm.
+    + destruct Hs as [P [_ En]]. rewrite En in IH'. destruct IH' as [IH' | IH']; [left | right; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply in_map. apply (Permutation_in _ (Permutation_sym P)). exact Hm.
+    + destruct Hs as [P [_ En]]. rewrite En in IH'. destruct IH' as [IH' | IH']; [left | right; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply in_map. apply (Permutation_in _ (Permutation_sym P)). exact Hm.
+    + destruct Hs as [k [k' [rest [P1 [P2 [E1 [E2 [_ [Ec [_ En]]]]]]]]]].
+      rewrite En in IH'. destruct IH' as [IH' | IH']; [| right; apply le_S_n; apply le_S; exact IH'].
+      apply in_map_iff in IH' as [m [<- Hm]]. apply (Permutation_in _ P2) in Hm.
+      destruct Hm as [<- | [<- | Hm]].
+      * left. rewrite E2, <- E1. apply in_map. apply (Permutation_in _ (Permutation_sym P1)). left. reflexivity.
+      * right. rewrite Ec. apply le_n.
+      * left. apply in_map. apply (Permutation_in _ (Permutation_sym P1)). right. exact Hm.
+Qed.
+
+(** [lin] is a linearization of the trace that records its forks: it holds
+    the trace's jobs (as created), running them one at a time gives the
+    final shared state, and the children each spawns are the trace's. *)
+Definition lin_sp (cfg : config) (es : list event) (cfg' : config) (lin : list job)
+                  (K : list (job_id * job)) : Prop :=
+  Permutation (trace_jobs cfg es) lin /\
+  runs_sp (c_tasks cfg) lin (c_gstate cfg) (c_gstate cfg') K /\
+  Permutation (map cview K) (map cview (fork_pairs es)).
+
+Lemma cview_child : forall p (n m : nat) t args s,
+  cview (p, mk_child n t args s) = cview (p, mk_child m t args s).
+Proof. reflexivity. Qed.
+
+(** Part B': the invariant, from any point of a complete trace whose
+    actions are contiguous per job ([contiguous_f]). *)
+Lemma serial_suffix_sp : forall spec cfg es cfg',
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
+  (exists lin K, lin_sp cfg es cfg' lin K) /\
+  (forall j, In j (all_jobs cfg) -> first_act es = Some (j_jid j) ->
+     exists lin K, lin_sp cfg es cfg' (j :: lin) K).
+Proof.
+  intros spec cfg es cfg' Htr.
+  induction Htr as [cfg | cfg1 e cfg2 es cfg3 Hstep Htr IH]; intros Hterm Hcont Hfresh.
+  - destruct Hterm as [Hr Hw].
+    assert (Ha : all_jobs cfg = []) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
+    split.
+    + exists [], []. unfold lin_sp, trace_jobs. rewrite Ha. simpl.
+      split; [constructor | split; constructor].
+    + intros j Hj. rewrite Ha in Hj. contradiction.
+  - pose proof (step_fresh _ _ _ _ Hstep Hfresh) as Hfresh2.
+    destruct (IH Hterm (contiguous_f_tail _ _ Hcont) Hfresh2) as [IHA IHB].
+    pose proof (step_shape _ _ _ _ Hstep) as [HT Hs].
+    unfold lin_sp, trace_jobs in IHA, IHB. rewrite HT in IHA, IHB.
+    destruct Hfresh as [Hnd Hlt].
+    (* for an action of job k, the case where k comes first gives both parts *)
+    assert (Fin : forall k, In k (all_jobs cfg1) -> first_act (e :: es) = Some (j_jid k) ->
+              (exists lin K, lin_sp cfg1 (e :: es) cfg3 (k :: lin) K) ->
+              (exists lin K, lin_sp cfg1 (e :: es) cfg3 lin K) /\
+              (forall j, In j (all_jobs cfg1) -> first_act (e :: es) = Some (j_jid j) ->
+                 exists lin K, lin_sp cfg1 (e :: es) cfg3 (j :: lin) K)).
+    { intros k Hk Hf Hkey. split; [destruct Hkey as [lin [K H]]; exists (k :: lin), K; exact H |].
+      intros j Hj Hfj. replace j with k; [exact Hkey |].
+      apply (nodup_jid_eq (all_jobs cfg1)); try assumption. congruence. }
+    destruct e as [a | a | a | a b | a | a c].
+    + (* ELocal: job k steps to k' *)
+      destruct Hs as [k [k' [rest [P1 [P2 [E1 [E2 [Ef [Hk [Hst [Eg En]]]]]]]]]]].
+      assert (Hk1 : In k (all_jobs cfg1))
+        by (apply (Permutation_in _ (Permutation_sym P1)); left; reflexivity).
+      assert (Hk2 : In k' (all_jobs cfg2))
+        by (apply (Permutation_in _ (Permutation_sym P2)); left; reflexivity).
+      apply (Fin k Hk1); [simpl; congruence |].
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs.
+      assert (PA : Permutation (all_jobs cfg1 ++ forked es) (k :: rest ++ forked es))
+        by (apply (Permutation_app_tail _ P1)).
+      assert (PB : Permutation (all_jobs cfg2 ++ forked es) (k' :: rest ++ forked es))
+        by (apply (Permutation_app_tail _ P2)).
+      destruct (has_act a es) eqn:Hact.
+      * (* k acts again: it is next *)
+        apply has_act_iff in Hact.
+        pose proof (contiguous_f_next _ _ _ Hcont eq_refl Hact) as Hfirst.
+        rewrite <- E2 in Hfirst.
+        destruct (IHB k' Hk2 Hfirst) as [lin' [K [Pl [Rl Kl]]]].
+        rewrite Eg in Rl.
+        inversion Rl as [| ? ? ? s'' Kk ? K' Rk' Rrest]; subst.
+        rewrite Ef, merge_self in Rk'. rewrite Ef, merge_shadow in Rrest.
+        exists lin', (map (fun c => (j_jid k', c)) Kk ++ K'). split; [| split].
+        -- eapply Permutation_trans; [exact PA |]. apply perm_skip.
+           apply (Permutation_cons_inv (a := k')).
+           eapply Permutation_trans; [apply Permutation_sym, PB | exact Pl].
+        -- assert (Ej : j_jid k' = j_jid k) by congruence. rewrite Ej.
+           econstructor; [eapply run_body_step; [exact Hst | exact Rk'] | exact Rrest].
+        -- exact Kl.
+      * (* k is done: k' has nothing left *)
+        assert (Hno : ~ acts (j_jid k') es)
+          by (rewrite E2; intros H; apply has_act_iff in H; rewrite H in Hact; discriminate).
+        pose proof (no_act_skip _ _ _ _ Htr Hterm k' Hk2 Hno) as Hsk.
+        destruct IHA as [lin' [K [Pl [Rl Kl]]]].
+        assert (Hin : In k' lin') by (apply (Permutation_in _ Pl); apply in_or_app; left; exact Hk2).
+        apply in_split in Hin as [pre [post ->]].
+        apply runs_sp_remove in Rl; [| exact Hsk].
+        exists (pre ++ post), K. split; [| split].
+        -- eapply Permutation_trans; [exact PA |]. apply perm_skip.
+           apply (Permutation_cons_inv (a := k')).
+           eapply Permutation_trans; [apply Permutation_sym, PB |].
+           eapply Permutation_trans; [exact Pl |]. apply Permutation_sym, Permutation_middle.
+        -- change K with (map (fun c => (j_jid k, c)) [] ++ K).
+           rewrite Hsk in Hst. econstructor.
+           ++ constructor. eapply MS_Step; [exact Hst | apply MS_Refl].
+           ++ rewrite <- Eg. exact Rl.
+        -- exact Kl.
+    + (* ETerm: k terminates *)
+      destruct Hs as [k [rest [P1 [E [E1 [Hb [Eg En]]]]]]].
+      assert (PA : Permutation (all_jobs cfg1 ++ forked es) (k :: all_jobs cfg2 ++ forked es))
+        by (rewrite E; apply (Permutation_app_tail _ P1)).
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs. simpl first_act. split.
+      * destruct IHA as [lin' [K [Pl [Rl Kl]]]]. exists (k :: lin'), K. split; [| split].
+        -- eapply Permutation_trans; [exact PA |]. apply perm_skip. exact Pl.
+        -- apply (runs_sp_insert _ k [] lin'); [exact Hb |]. rewrite <- Eg. exact Rl.
+        -- exact Kl.
+      * intros j Hj Hfirst.
+        apply (Permutation_in _ P1) in Hj as [<- | Hj].
+        -- exfalso. apply first_act_acts in Hfirst.
+           destruct (act_ids _ _ _ _ Htr _ Hfirst) as [Hi | Hi].
+           ++ unfold jids in Hi. rewrite E in Hi.
+              apply (Permutation_NoDup (perm_jids _ _ P1)) in Hnd.
+              apply NoDup_cons_iff in Hnd as [Hnin _]. exact (Hnin Hi).
+           ++ rewrite En in Hi.
+              assert (j_jid k < c_next cfg1)%nat by
+                (apply Hlt; apply (Permutation_in _ (Permutation_sym P1)); left; reflexivity).
+              lia.
+        -- rewrite <- E in Hj. destruct (IHB j Hj Hfirst) as [lin' [K [Pl [Rl Kl]]]].
+           exists (k :: lin'), K. split; [| split].
+           ++ eapply Permutation_trans; [exact PA |].
+              eapply Permutation_trans; [apply perm_skip; exact Pl |]. apply perm_swap.
+           ++ apply (runs_sp_insert _ k [j] lin'); [exact Hb |]. rewrite <- Eg. exact Rl.
+           ++ exact Kl.
+    + (* EWaitNew *)
+      destruct Hs as [P [Eg En]].
+      assert (PA : Permutation (all_jobs cfg1 ++ forked es) (all_jobs cfg2 ++ forked es))
+        by (apply Permutation_app_tail, P).
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs. simpl first_act. rewrite Eg in IHA, IHB.
+      split.
+      * destruct IHA as [lin' [K [Pl R]]]. exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+      * intros j Hj Hfirst. destruct (IHB j (Permutation_in _ P Hj) Hfirst) as [lin' [K [Pl R]]].
+        exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+    + (* EDepElim *)
+      destruct Hs as [P [Eg En]].
+      assert (PA : Permutation (all_jobs cfg1 ++ forked es) (all_jobs cfg2 ++ forked es))
+        by (apply Permutation_app_tail, P).
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs. simpl first_act. rewrite Eg in IHA, IHB.
+      split.
+      * destruct IHA as [lin' [K [Pl R]]]. exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+      * intros j Hj Hfirst. destruct (IHB j (Permutation_in _ P Hj) Hfirst) as [lin' [K [Pl R]]].
+        exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+    + (* EFinish *)
+      destruct Hs as [P [Eg En]].
+      assert (PA : Permutation (all_jobs cfg1 ++ forked es) (all_jobs cfg2 ++ forked es))
+        by (apply Permutation_app_tail, P).
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs. simpl first_act. rewrite Eg in IHA, IHB.
+      split.
+      * destruct IHA as [lin' [K [Pl R]]]. exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+      * intros j Hj Hfirst. destruct (IHB j (Permutation_in _ P Hj) Hfirst) as [lin' [K [Pl R]]].
+        exists lin', K. split; [eapply Permutation_trans; eassumption | exact R].
+    + (* EFork: k forks c and continues as k' *)
+      clear Hs.
+      destruct (step_fork _ _ _ _ _ Hstep)
+        as [k [rest [tid [args [body [t [P1 [P2 [E1 [Hh [Ht [Ec [Eg [_ En]]]]]]]]]]]]]].
+      set (k' := {| j_jid := j_jid k; j_tid := j_tid k; j_frame := j_frame k;
+                    j_lstate := j_lstate k; j_body := body |}) in *.
+      set (s1 := merge (j_frame k) (j_lstate k) (c_gstate cfg1)) in *.
+      set (c0 := mk_child 0%nat t args s1).
+      assert (Hcv : cview (a, c) = cview (j_jid k, c0)) by (rewrite Ec, E1; reflexivity).
+      assert (Hk1 : In k (all_jobs cfg1))
+        by (apply (Permutation_in _ (Permutation_sym P1)); left; reflexivity).
+      assert (Hk2 : In k' (all_jobs cfg2))
+        by (apply (Permutation_in _ (Permutation_sym P2)); left; reflexivity).
+      apply (Fin k Hk1); [simpl; congruence |].
+      unfold lin_sp, trace_jobs. simpl forked. simpl fork_pairs.
+      assert (PA : Permutation (all_jobs cfg1 ++ c :: forked es) (k :: rest ++ c :: forked es))
+        by (apply (Permutation_app_tail _ P1)).
+      assert (PB : Permutation (all_jobs cfg2 ++ forked es) (k' :: c :: rest ++ forked es))
+        by (apply (Permutation_app_tail _ P2)).
+      assert (PC : Permutation (rest ++ c :: forked es) (c :: rest ++ forked es))
+        by (apply Permutation_sym, Permutation_middle).
+      destruct (has_act a es) eqn:Hact.
+      * (* k acts again: it is next *)
+        apply has_act_iff in Hact.
+        pose proof (contiguous_f_next _ _ _ Hcont eq_refl Hact) as Hfirst.
+        assert (Hf' : first_act es = Some (j_jid k')) by (simpl; congruence).
+        destruct (IHB k' Hk2 Hf') as [lin' [K [Pl [Rl Kl]]]].
+        rewrite Eg in Rl.
+        inversion Rl as [| ? ? ? s'' Kk ? K' Rk' Rrest]; subst. simpl in Rk', Rrest, Kl.
+        exists lin', ((j_jid k, c0) :: map (fun c => (j_jid k, c)) Kk ++ K'). split; [| split].
+        -- eapply Permutation_trans; [exact PA |]. apply perm_skip.
+           eapply Permutation_trans; [exact PC |].
+           apply (Permutation_cons_inv (a := k')).
+           eapply Permutation_trans; [apply Permutation_sym, PB | exact Pl].
+        -- change ((j_jid k, c0) :: map (fun c => (j_jid k, c)) Kk ++ K')
+             with (map (fun c => (j_jid k, c)) (c0 :: Kk) ++ K').
+           econstructor; [| exact Rrest].
+           econstructor; [apply MS_Refl | exact Hh | exact Ht | exact Rk'].
+        -- simpl. rewrite Hcv. apply perm_skip. exact Kl.
+      * (* k is done: the rest of its body is SKIP *)
+        assert (Hno : ~ acts (j_jid k') es).
+        { simpl. rewrite E1. intros H. apply has_act_iff in H. rewrite H in Hact. discriminate. }
+        pose proof (no_act_skip _ _ _ _ Htr Hterm k' Hk2 Hno) as Hsk. simpl in Hsk.
+        destruct IHA as [lin' [K [Pl [Rl Kl]]]].
+        assert (Hin : In k' lin') by (apply (Permutation_in _ Pl); apply in_or_app; left; exact Hk2).
+        apply in_split in Hin as [pre [post ->]].
+        apply runs_sp_remove in Rl; [| exact Hsk].
+        exists (pre ++ post), ((j_jid k, c0) :: K). split; [| split].
+        -- eapply Permutation_trans; [exact PA |]. apply perm_skip.
+           eapply Permutation_trans; [exact PC |].
+           apply (Permutation_cons_inv (a := k')).
+           eapply Permutation_trans; [apply Permutation_sym, PB |].
+           eapply Permutation_trans; [exact Pl |]. apply Permutation_sym, Permutation_middle.
+        -- change ((j_jid k, c0) :: K) with (map (fun c => (j_jid k, c)) [c0] ++ K).
+           econstructor.
+           ++ econstructor; [apply MS_Refl | exact Hh | exact Ht |].
+              rewrite Hsk. constructor. apply MS_Refl.
+           ++ unfold s1. rewrite merge_back, <- Eg. exact Rl.
+        -- simpl. rewrite Hcv. apply perm_skip. exact Kl.
+Qed.
+
+(** Linearization, recording forks: the jobs of a complete trace whose
+    actions are contiguous per job, run one at a time in some order,
+    produce its final shared state and spawn exactly its forked jobs. *)
+Theorem linearization_sp : forall spec cfg es cfg',
+  complete_trace spec cfg es cfg' -> contiguous_f es -> ids_fresh cfg ->
+  exists lin K, lin_sp cfg es cfg' lin K.
+Proof.
+  intros spec cfg es cfg' [Htr Hterm] Hc Hf.
+  exact (proj1 (serial_suffix_sp _ _ _ _ Htr Hterm Hc Hf)).
+Qed.
+
+(* ================================================================= *)
+(** * 5. Executions Are Pre-order Runs *)
 (* ================================================================= *)
 
 Section Exec.
