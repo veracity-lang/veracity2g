@@ -39,7 +39,7 @@ Inline.vo: Inline.v Language.vo Commutativity.vo Jobs.vo JobGen.vo Linearization
 Footprint.vo: Footprint.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Overtake.vo Sequential.vo Inline.vo
 	$(COQC) $<
 
-Spawns.vo: Spawns.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo ProgramOrder.vo Sequential.vo Footprint.vo
+Spawns.vo: Spawns.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo ProgramOrder.vo Sequential.vo Inline.vo Footprint.vo
 	$(COQC) $<
 
 Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo Linearization.vo Stability.vo ProgramOrder.vo JobGen.vo Sequential.vo Inline.vo Footprint.vo
