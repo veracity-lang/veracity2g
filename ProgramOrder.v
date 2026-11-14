@@ -397,8 +397,7 @@ Definition indep_s (a b : job) : Prop :=
     program order, has not started, and is related to y, is a job y
     overtook or waits for, or does not exist yet while y still waits for
     a task. *)
-Definition waits_complete (B : list (job * config)) : Prop :=
-  forall pre p c post, B = pre ++ (p, c) :: post ->
+Definition waits_at (p : job) (c : config) (post : list (job * config)) : Prop :=
   forall y, In y (all_jobs c) -> (j_jid y = j_jid p \/ In (j_jid y) (map (fun x => j_jid (fst x)) post)) ->
   forall a, In a (map fst post) -> before a y ->
   (sp_dep spec a y = true \/ sp_dep spec y a = true) ->
@@ -407,6 +406,9 @@ Definition waits_complete (B : list (job * config)) : Prop :=
        exists w, In (y, w) (c_waiting c) /\ In (j_jid a) (ws_jobs w)))
   \/ ((forall a0, In a0 (all_jobs c) -> j_jid a0 <> j_jid a) /\
       exists w, In (y, w) (c_waiting c) /\ ws_tasks w <> []).
+
+Definition waits_complete (B : list (job * config)) : Prop :=
+  forall pre p c post, B = pre ++ (p, c) :: post -> waits_at p c post.
 
 Lemma cond_same : forall b b' a a' s, same b b' -> same a a' -> cond_s b a s -> cond_s b' a' s.
 Proof.
@@ -446,21 +448,23 @@ Proof.
   apply in_map. apply (in_map fst) in Hw. exact Hw.
 Qed.
 
-Lemma facts_snapshot : forall B, waits_complete B ->
-  forall S cfg es cfg', blk spec S cfg es cfg' B -> ids_fresh cfg ->
-  forall pre p c post, B = pre ++ (p, c) :: post ->
+(** The facts at a job p's first action, from the re-check at that point
+    ([still_ok]), the views of the later jobs, and the completeness of the
+    wait sets there. *)
+Lemma facts_core : forall p c post jr1 jr2,
+  ids_fresh c -> In p (c_running c) -> c_running c = jr1 ++ p :: jr2 ->
+  still_ok spec (c_gstate c) p (jr1 ++ jr2 ++ map fst (c_waiting c)) (c_waiting c) (c_over c) ->
+  NoDup (map (fun x => j_jid (fst x)) post) ->
+  ~ In (j_jid p) (map (fun x => j_jid (fst x)) post) ->
+  (forall y c' y0, In (y, c') post -> In y0 (all_jobs c) -> j_jid y0 = j_jid y -> same y0 y) ->
+  waits_at p c post ->
   facts_at before indep_s cond_s p (map fst post) (c_gstate c).
 Proof.
-  intros B Hwc S cfg es cfg' HB Hfresh pre p c post E.
-  destruct (blk_suffix _ _ _ _ _ HB Hfresh pre p c post E)
-    as [Hfc [[cfg2 Hstep] [Hp [S' [es' Hsuf]]]]].
-  destruct (local_still_ok _ _ _ _ Hstep Hp Hfc) as [jr1 [jr2 [Erun [Ok1 OkF]]]].
+  intros p c post jr1 jr2 Hfc Hp Erun [Ok1 OkF] Hnd Hpn Hview0 Hwc0.
   set (others := jr1 ++ jr2 ++ map fst (c_waiting c)) in *.
-  pose proof (blk_nodup _ _ _ _ _ _ Hsuf) as Hnd. simpl in Hnd.
-  apply NoDup_cons_iff in Hnd as [Hpn Hnd].
   assert (Hview : forall y y0, In y (map fst post) -> In y0 (all_jobs c) -> j_jid y0 = j_jid y -> same y0 y).
   { intros y y0 Hy Hy0 Ey. apply in_map_iff in Hy as [[y' c'] [Ey' Hy]]. simpl in Ey'. subst y'.
-    exact (blk_views _ _ _ _ _ _ Hsuf Hfc y c' (or_intror Hy) y0 Hy0 Ey). }
+    exact (Hview0 y c' y0 Hy Hy0 Ey). }
   assert (Hpost : forall y, In y (map fst post) -> In (j_jid y) (map (fun x => j_jid (fst x)) post)).
   { intros y Hy. apply in_map_iff in Hy as [[y' c'] [Ey' Hy]]. simpl in Ey'. subst y'.
     apply in_map_iff. exists (y, c'). split; [reflexivity | exact Hy]. }
@@ -487,7 +491,7 @@ Proof.
     left. intros y Hy Hb. destruct (Hdec p y) as [Hi | Hd]; [left; exact Hi | right].
     assert (Hd' : sp_dep spec y p = true \/ sp_dep spec p y = true)
       by (destruct Hd as [Hd | Hd]; [right | left]; exact Hd).
-    destruct (Hwc pre p c post E p Hpc (or_introl eq_refl) y Hy Hb Hd')
+    destruct (Hwc0 p Hpc (or_introl eq_refl) y Hy Hb Hd')
       as [[a0 [Ha0 [Ea Hw]]] | [_ [w [Hw _]]]];
       [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
     destruct Hw as [Ho | [w [Hw _]]]; [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
@@ -512,7 +516,7 @@ Proof.
     intros y Hy Hb. destruct (Hdec p y) as [Hi | Hd]; [left; exact Hi | right].
     assert (Hd' : sp_dep spec y p = true \/ sp_dep spec p y = true)
       by (destruct Hd as [Hd | Hd]; [right | left]; exact Hd).
-    destruct (Hwc pre p c post E p Hpc (or_introl eq_refl) y Hy Hb Hd')
+    destruct (Hwc0 p Hpc (or_introl eq_refl) y Hy Hb Hd')
       as [[a0 [Ha0 [Ea Hw]]] | [_ [w [Hw _]]]].
     + destruct Hw as [Ho | [w [Hw _]]]; [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
       assert (Ha0o : In a0 others) by (apply Hoth; [exact Ha0 | rewrite Ea; exact (Hnp y Hy)]).
@@ -549,13 +553,29 @@ Proof.
     { rewrite (dep_same m m y0 y (same_refl m) Sy), (dep_same y0 y m m Sy (same_refl m)). exact Hd. }
     assert (Hb0 : before m y0) by (apply (before_jid m m y y0); [reflexivity | exact (eq_sym Ey) | exact Hmy]).
     assert (Hy0p : In (j_jid y0) (map (fun x => j_jid (fst x)) post)) by (rewrite Ey; exact (Hpost y Hy)).
-    destruct (Hwc pre p c post E y0 Hy0 (or_intror Hy0p) m Hm Hb0 Hd0)
+    destruct (Hwc0 y0 Hy0 (or_intror Hy0p) m Hm Hb0 Hd0)
       as [[m0 [Hm0 [Em Hw]]] | [_ [w [Hw Ht]]]].
     + assert (Hm0o : In m0 others) by (apply Hoth; [exact Hm0 | rewrite Em; exact (Hnp m Hm)]).
       exists m0. split; [exact Em |]. destruct Hw as [Ho | [w [Hw Hj]]].
       * apply (cl_trans _ _ _ _ y0); [exact Cy | exact Hm0o | rewrite Em; exact Ho].
       * apply (cl_wait _ _ _ _ y0 w); [exact Cy | exact Hw | exact Hm0o | rewrite Em; exact Hj].
     + exfalso. exact (Ht (Ok3 y0 w Cy Hw)).
+Qed.
+
+Lemma facts_snapshot : forall B, waits_complete B ->
+  forall S cfg es cfg', blk spec S cfg es cfg' B -> ids_fresh cfg ->
+  forall pre p c post, B = pre ++ (p, c) :: post ->
+  facts_at before indep_s cond_s p (map fst post) (c_gstate c).
+Proof.
+  intros B Hwc S cfg es cfg' HB Hfresh pre p c post E.
+  destruct (blk_suffix _ _ _ _ _ HB Hfresh pre p c post E)
+    as [Hfc [[cfg2 Hstep] [Hp [S' [es' Hsuf]]]]].
+  destruct (local_still_ok _ _ _ _ Hstep Hp Hfc) as [jr1 [jr2 [Erun Ok]]].
+  pose proof (blk_nodup _ _ _ _ _ _ Hsuf) as Hnd. simpl in Hnd.
+  apply NoDup_cons_iff in Hnd as [Hpn Hnd].
+  apply (facts_core p c post jr1 jr2 Hfc Hp Erun Ok Hnd Hpn).
+  - intros y c' y0 Hy Hy0 Ey. exact (blk_views _ _ _ _ _ _ Hsuf Hfc y c' (or_intror Hy) y0 Hy0 Ey).
+  - exact (Hwc pre p c post E).
 Qed.
 
 End Facts.

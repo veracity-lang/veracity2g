@@ -5,7 +5,7 @@ ROCQLIB  ?= /Applications/Rocq-Platform~9.0~2025.08.app/Contents/Resources/lib/c
 COQC     ?= ROCQLIB=$(ROCQLIB) $(ROCQ_BIN)/coqc
 COQDEP   ?= ROCQLIB=$(ROCQLIB) $(ROCQ_BIN)/coqdep
 
-VFILES := Language.v Commutativity.v Examples.v Jobs.v Linearization.v JobGen.v Counterexample.v Stability.v Overtake.v Counterexample2.v Canonical.v ProgramOrder.v Sequential.v Inline.v Footprint.v Spawns.v Correctness.v
+VFILES := Language.v Commutativity.v Examples.v Jobs.v Linearization.v JobGen.v Counterexample.v Stability.v Overtake.v Counterexample2.v Canonical.v ProgramOrder.v Sequential.v Inline.v Footprint.v Spawns.v SpawnOrder.v Correctness.v
 VOFILES := $(VFILES:.v=.vo)
 
 .PHONY: all clean appendix
@@ -40,6 +40,9 @@ Footprint.vo: Footprint.v Language.vo Commutativity.vo Jobs.vo Linearization.vo 
 	$(COQC) $<
 
 Spawns.vo: Spawns.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo ProgramOrder.vo Sequential.vo Inline.vo Footprint.vo
+	$(COQC) $<
+
+SpawnOrder.vo: SpawnOrder.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo ProgramOrder.vo Spawns.vo
 	$(COQC) $<
 
 Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo Linearization.vo Stability.vo ProgramOrder.vo JobGen.vo Sequential.vo Inline.vo Footprint.vo
