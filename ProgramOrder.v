@@ -679,6 +679,38 @@ Hypothesis Hstable : forall tx ta tb φax φbx φba,
   sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx -> sp_cond spec tb ta = Some φba ->
   stable3 (nb tx) (nb ta) (nb tb) φax φbx φba.
 
+(** For NCB jobs, swaps under a condition and stability hold: Def. Valid
+    and Def. stable lifted to [runs_seq]. *)
+Lemma ncb_comm_cond : forall U,
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  forall b a s s1 s2, In a U -> In b U -> cond_s spec b a s ->
+    runs_seq [b; a] s s1 -> runs_seq [a; b] s s2 -> s1 = s2.
+Proof.
+  intros U Hncb b a s s1 s2 Ha Hb [φ [Hφ Hc]] R1 R2.
+  destruct (Hvalid _ _ _ Hφ) as [[_ [W2b [W2a _]]] [_ Hs]].
+  pose proof (Hncb b _ _ Hb (or_introl Hφ)) as Jb. pose proof (Hncb a _ _ Ha (or_intror Hφ)) as Ja.
+  apply (runs_seq_ncb _ _ _ _ _ Jb) in R1 as [t1 [Rb R1]].
+  apply (runs_seq_ncb _ _ _ _ _ Ja) in R1 as [u1 [Ra R1]]. inversion R1; subst.
+  apply (runs_seq_ncb _ _ _ _ _ Ja) in R2 as [t2 [Ra' R2]].
+  apply (runs_seq_ncb _ _ _ _ _ Jb) in R2 as [u2 [Rb' R2]]. inversion R2; subst.
+  exact (sound_comm_cond_shared_eq G _ _ _ W2b W2a Hs _ _ _ _ _ _ _ Rb Ra Ra' Rb' Hc).
+Qed.
+
+Lemma ncb_stab : forall U,
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  forall x a b s s', In x U -> In a U -> In b U ->
+    cond_s spec a x s -> cond_s spec b x s -> cond_s spec b a s -> runs_seq [x] s s' ->
+    cond_s spec b a s'.
+Proof.
+  intros U Hncb x a b s s' Hx Ha Hb [φax [Hax Cax]] [φbx [Hbx Cbx]] [φba [Hba Cba]] R.
+  pose proof (Hncb x _ _ Hx (or_intror Hax)) as Jx.
+  apply (runs_seq_ncb _ _ _ _ _ Jx) in R as [s'' [Rx Rn]]. inversion Rn; subst.
+  exists φba. split; [exact Hba |].
+  exact (Hstable _ _ _ _ _ _ Hax Hbx Hba _ _ _ _ _ Rx Cax Cbx Cba).
+Qed.
+
 Corollary program_order_ncb : forall cfg es cfg' B,
   trace spec cfg es cfg' -> terminal cfg' -> contiguous es -> ids_fresh cfg ->
   blk spec [] cfg es cfg' B -> waits_complete spec before B ->
@@ -695,21 +727,8 @@ Corollary program_order_ncb : forall cfg es cfg' B,
 Proof.
   intros cfg es cfg' B Htr Hterm Hcont Hfresh HB Hwc U Hncb Hci Hpi Htot.
   apply (program_order spec before before_jid dep_same cfg es cfg' B); auto.
-  - (* Def. Valid *)
-    intros b a s s1 s2 Ha Hb [φ [Hφ Hc]] R1 R2.
-    destruct (Hvalid _ _ _ Hφ) as [[_ [W2b [W2a _]]] [_ Hs]].
-    pose proof (Hncb b _ _ Hb (or_introl Hφ)) as Jb. pose proof (Hncb a _ _ Ha (or_intror Hφ)) as Ja.
-    apply (runs_seq_ncb _ _ _ _ _ Jb) in R1 as [t1 [Rb R1]].
-    apply (runs_seq_ncb _ _ _ _ _ Ja) in R1 as [u1 [Ra R1]]. inversion R1; subst.
-    apply (runs_seq_ncb _ _ _ _ _ Ja) in R2 as [t2 [Ra' R2]].
-    apply (runs_seq_ncb _ _ _ _ _ Jb) in R2 as [u2 [Rb' R2]]. inversion R2; subst.
-    exact (sound_comm_cond_shared_eq G _ _ _ W2b W2a Hs _ _ _ _ _ _ _ Rb Ra Ra' Rb' Hc).
-  - (* stability *)
-    intros x a b s s' Hx Ha Hb [φax [Hax Cax]] [φbx [Hbx Cbx]] [φba [Hba Cba]] R.
-    pose proof (Hncb x _ _ Hx (or_intror Hax)) as Jx.
-    apply (runs_seq_ncb _ _ _ _ _ Jx) in R as [s'' [Rx Rn]]. inversion Rn; subst.
-    exists φba. split; [exact Hba |].
-    exact (Hstable _ _ _ _ _ _ Hax Hbx Hba _ _ _ _ _ Rx Cax Cbx Cba).
+  - exact (ncb_comm_cond U Hncb).
+  - exact (ncb_stab U Hncb).
 Qed.
 
 End NCBs.

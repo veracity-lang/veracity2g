@@ -1,9 +1,11 @@
-(** Spawns.v -- Removing (A2) (option (a); in progress)
+(** Spawns.v -- Removing (A2)
 
     [dfs_program_order] (Sequential.v) assumes (A2): the execution's jobs,
     in program order, are the jobs of the sequential run, with the same
-    by-value arguments.  This file states what replaces it.  Proved:
-    [pre_run_unique], [dfs_pre_run].  Still [Admitted]: [trace_pre_run].
+    by-value arguments.  This file states what replaces it and proves
+    [pre_run_unique], [dfs_pre_run] and [linearization_sp].  The rest,
+    [trace_pre_run] and [exec_dfs_sp], is in SpawnOrder.v and
+    SpawnExec.v.
 
     Idea.  Compare whole runs, not job lists.  [pre_run j g g' L] runs [j]
     as one block, recording the children it spawns with the values of
@@ -19,20 +21,14 @@
       (S+) the forks of a job are contiguous with its local steps
            ([contiguous_f]), so a fork reads the state the job's block
            sees;
-      (D+) independent jobs commute on the state and on the arguments
-           they pass ([comm_sp]);
+      (D+) independent jobs commute on the state and on what they spawn
+           ([comm_sp]);
       (P)  program order is the pre-order of the fork tree ([preorder]);
       and the hypotheses of [program_order_ncb].
     Then the execution ends where the sequential run does
     ([exec_dfs_sp]), and (A2) is not needed.
 
-    Not yet decided / known work:
-    - [blk] (ProgramOrder.v) records each job's first local step; it must
-      record the first action (local step or fork), so that a job whose
-      body is only newJobs is in U.
-    - Canonical.v's [sort_correct] is stated for [runs_seq]; it must carry
-      the recorded children.  Swaps under a valid condition need nothing
-      new: both jobs run NCBs, which contain no newJob ([ncb_job]).
+    Known work:
     - (D+) for the tool: a variable passed by value is written only by the
       spawner and its ancestors (JobGen [owrites]); an ancestor precedes
       its descendants both in the trace (S+) and in program order (P), so
@@ -116,13 +112,21 @@ Inductive runs_sp : list job -> state -> state -> list (job_id * job) -> Prop :=
       runs_sp js (merge (j_frame j) g0 s') g2 K' ->
       runs_sp (j :: js) g0 g2 (map (fun c => (j_jid j, c)) K ++ K').
 
-(** What is compared of a recorded child. *)
-Definition cview (p : job_id * job) := (fst p, jview (snd p)).
+(** What is compared of a spawned job: all but its id. *)
+Definition fview (j : job) : cmd * list var * state := (j_body j, j_frame j, j_lstate j).
 
-(** (D+) Two jobs commute on the state and on what they spawn. *)
+(** What is compared of a recorded child. *)
+Definition cview (p : job_id * job) := (fst p, fview (snd p)).
+
+(** The children recorded for the parent [p], in order. *)
+Definition recs (p : job_id) (K : list (job_id * job)) : list (cmd * list var * state) :=
+  map snd (filter (fun x => Nat.eqb (fst x) p) (map cview K)).
+
+(** (D+) Two jobs commute on the state and on what they spawn: each
+    spawns the same children, in the same order, either way. *)
 Definition comm_sp (a b : job) : Prop :=
   forall s s1 s2 K1 K2, runs_sp [a; b] s s1 K1 -> runs_sp [b; a] s s2 K2 ->
-    s1 = s2 /\ Permutation (map cview K1) (map cview K2).
+    s1 = s2 /\ forall p, recs p K1 = recs p K2.
 
 (** The pre-order run: [j] as one block, then the subtree of each child it
     spawned, in the order spawned. *)
@@ -904,68 +908,3 @@ Proof.
   intros spec cfg es cfg' [Htr Hterm] Hc Hf.
   exact (proj1 (serial_suffix_sp _ _ _ _ Htr Hterm Hc Hf)).
 Qed.
-
-(* ================================================================= *)
-(** * 5. Executions Are Pre-order Runs *)
-(* ================================================================= *)
-
-Section Exec.
-Variable spec : sched_spec.
-Variable before : job -> job -> Prop.
-Hypothesis before_jid : forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' ->
-  before a b -> before a' b'.
-Hypothesis dep_same : forall a a' b b', same a a' -> same b b' ->
-  sp_dep spec a b = sp_dep spec a' b'.
-Variable G : is_global.
-Variable nb : task_id -> ncb.
-Hypothesis Hvalid : forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t').
-Hypothesis Hstable : forall tx ta tb φax φbx φba,
-  sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx -> sp_cond spec tb ta = Some φba ->
-  stable3 (nb tx) (nb ta) (nb tb) φax φbx φba.
-
-(** (B'+C') A complete execution from a single initial job [j0], under
-    (S+), (D+) and (P), is a pre-order run of [j0] ending in its final
-    state.  The hypotheses are those of [program_order_ncb], with (D)
-    strengthened to (D+); U ranges over all jobs of the trace. *)
-Theorem trace_pre_run : forall cfg es cfg' B j0,
-  c_running cfg = [j0] -> c_waiting cfg = [] ->
-  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
-  blk spec [] cfg es cfg' B -> waits_complete spec before B ->
-  let U := trace_jobs cfg es in
-  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
-     ncb_job j (nb (j_tid j))) ->
-  (forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b) ->
-  (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
-     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
-  (forall j s, In j U -> exists s', runs_seq [j] s s') ->
-  (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
-  exists L, pre_run (c_tasks cfg) j0 (c_gstate cfg) (c_gstate cfg') L.
-Admitted.
-
-(** The execution ends where the sequential run does: (A2) is gone. *)
-Theorem exec_dfs_sp : forall cfg es cfg' B j0 gs kids,
-  c_running cfg = [j0] -> c_waiting cfg = [] ->
-  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
-  blk spec [] cfg es cfg' B -> waits_complete spec before B ->
-  let U := trace_jobs cfg es in
-  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
-     ncb_job j (nb (j_tid j))) ->
-  (forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b) ->
-  (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
-     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
-  (forall j s, In j U -> exists s', runs_seq [j] s s') ->
-  (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
-  forall w, of_task (c_tasks cfg) w j0 -> spawn_ok_all (c_tasks cfg) w ->
-  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
-  c_gstate cfg' = gs.
-Proof.
-  intros cfg es cfg' B j0 gs kids Hr Hw Htr Hterm Hc Hf HB Hwc U Hncb Hcomm Hpres Htot Hpre
-    w Hot Hsp Hdff.
-  edestruct trace_pre_run as [L R1]; [exact Hr | exact Hw | exact Htr | exact Hterm | exact Hc
-    | exact Hf | exact HB | exact Hwc | exact Hncb | exact Hcomm | exact Hpres | exact Htot
-    | exact Hpre |].
-  pose proof (dfs_pre_run _ _ _ _ _ Hdff w Hot Hsp) as R2.
-  exact (proj1 (pre_run_unique _ _ _ _ _ _ _ R1 R2)).
-Qed.
-
-End Exec.
