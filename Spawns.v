@@ -1,10 +1,9 @@
-(** Spawns.v -- Scoping (A2) away (option (a); proofs not done yet)
+(** Spawns.v -- Removing (A2) (option (a); in progress)
 
     [dfs_program_order] (Sequential.v) assumes (A2): the execution's jobs,
     in program order, are the jobs of the sequential run, with the same
-    by-value arguments.  This file states what replaces it, with the
-    proofs that are not done yet [Admitted], so that the statements
-    type-check and compose.
+    by-value arguments.  This file states what replaces it.  Proved:
+    [pre_run_unique], [dfs_pre_run].  Still [Admitted]: [trace_pre_run].
 
     Idea.  Compare whole runs, not job lists.  [pre_run j g g' L] runs [j]
     as one block, recording the children it spawns with the values of
