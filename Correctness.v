@@ -11,15 +11,18 @@
       assumption that lock synthesis admits only serializable interleavings.
 
     Part C (Canonicalization): that order can be taken to be program
-      order (ProgramOrder.v [program_order_ncb]), which is the sequential
-      run of the job-generating program (Sequential.v [dfs_program_order]),
-      which ends where the original program does, outside the NCB-local
-      variables (Inline.v [dfs_sim], with Part A).  Proved, under the
-      assumptions listed at [main_theorem].
+      order (ProgramOrder.v [program_order_ncb]).  Under (S+), (D+) and
+      (P), a complete execution is a pre-order run of its initial job,
+      recording what each job spawns (SpawnExec.v [trace_pre_run]), and so
+      ends where the sequential run of the job-generating program does
+      ([exec_dfs_sp]), which ends where the original program does, outside
+      the NCB-local variables (Inline.v [dfs_sim], with Part A).  Proved,
+      under the assumptions listed at [main_theorem].
 
     This file states the whole as [main_theorem], Part C up to program
     order as [program_order_main], Part B as [serializable], and
-    instantiates the swap step for the running example. *)
+    instantiates the swap step for the running example.
+    [main_theorem_same_jobs] is the earlier form, which assumed [same_jobs]. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -41,6 +44,9 @@ Require Import JobGen.
 Require Import Sequential.
 Require Import Inline.
 Require Import Footprint.
+Require Import Spawns.
+Require Import SpawnOrder.
+Require Import SpawnExec.
 
 Open Scope string_scope.
 
@@ -103,9 +109,60 @@ Proof. exact linearization. Qed.
 (** * 1b. Main Theorem: Executions End Where the Program Does *)
 (* ================================================================= *)
 
-(** [main_theorem] with (A1) in its semantic form: [dfs] asks [swap_ok]
-    at each newJob. *)
-Theorem main_theorem_dfs :
+(** The sequential run of the job-generating program of [c] ends where
+    the original program [erase c] does, outside the NCB-local variables
+    [X] (Part A, and (A2)). *)
+Lemma sequential_sim :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var) (X : list var),
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  dfs (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X gs σ.
+Proof.
+  intros c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs.
+  set (Ts := snd (build c)).
+  assert (HndTs : NoDup (map fst Ts)) by (inversion Hnd; assumption).
+  assert (H0 : ~ In 0%nat (map fst Ts)) by (inversion Hnd; assumption).
+  destruct (build_args_ro c HndTs) as [Nj0 NjT].
+  (* the sequential run is the original program *)
+  rewrite HT in Hdfs.
+  assert (Hfind : forall w t b, find_task (to_tasks preds locals c) w = Some t ->
+                  lookup Ts w = Some b -> t_body t = b).
+  { intros w t b Hft Hl. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
+    destruct w as [| w'].
+    - exfalso. apply H0. eapply lookup_some_In. exact Hl.
+    - fold Ts in Hft. rewrite Hl in Hft. injection Hft as <-. reflexivity. }
+  assert (Hcode : forall w t, find_task (to_tasks preds locals c) w = Some t -> code_ok Ts X (t_body t)).
+  { intros w t Hft. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
+    destruct w as [| w'].
+    - injection Hft as <-. simpl.
+      destruct Hok0 as [[Hn Hx] | [Hn Hi]]; [left; repeat split; assumption | right; split; assumption].
+    - fold Ts in Hft. destruct (lookup Ts (S w')) as [b |] eqn:Hl; [| discriminate].
+      injection Hft as <-. simpl. apply lookup_pair_In in Hl.
+      destruct (Hok _ _ Hl) as [[Hn Hx] | [Hn Hi]];
+        [left; repeat split; try assumption; exact (NjT _ _ Hl) | right; split; assumption]. }
+  assert (Hloc : forall w t, find_task (to_tasks preds locals c) w = Some t -> incl (t_locals t) X).
+  { intros w t Hft. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
+    destruct w as [| w'];
+      [injection Hft as <-; apply Hlocx |].
+    destruct (lookup (snd (build c)) (S w')); [injection Hft as <-; apply Hlocx | discriminate]. }
+  apply (dfs_sim _ Ts X Hfind Hcode Hloc _ _ _ _ Hdfs).
+  split; [rewrite Hb0; apply faithful; exact HndTs |].
+  split; [intros l _; reflexivity |].
+  split; [rewrite Hb0; destruct Hok0 as [[Hn Hx] | [Hn Hi]];
+          [left; repeat split; assumption | right; split; assumption] |].
+  rewrite Hf0. intros l [].
+Qed.
+
+(** The earlier form of [main_theorem], under (S) and [same_jobs] instead of
+    (S+), (D+) and (P), with (A1) in its semantic form: [dfs] asks
+    [swap_ok] at each newJob. *)
+Theorem main_theorem_same_jobs :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
          (nb : task_id -> ncb) (X : list var),
@@ -140,69 +197,43 @@ Proof.
   intros c preds locals spec before G nb X Hbj Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
     cfg es cfg' B j0 gs kids HT Hb0 Hf0 Htr Hterm Hcont Hfresh HB Hwc U Hncb Hci Hpi Htot Hdfs
     can Hp Hs Hsame.
-  set (Ts := snd (build c)).
-  assert (HndTs : NoDup (map fst Ts)) by (inversion Hnd; assumption).
-  assert (H0 : ~ In 0%nat (map fst Ts)) by (inversion Hnd; assumption).
-  destruct (build_args_ro c HndTs) as [Nj0 NjT].
-  (* the program-order run is the sequential run *)
   rewrite (dfs_program_order spec before Hbj Hds G nb Hvalid Hstable cfg es cfg' B j0 gs kids
              Htr Hterm Hcont Hfresh HB Hwc Hncb Hci Hpi Htot Hdfs can Hp Hs Hsame).
-  (* the sequential run is the original program *)
-  rewrite HT in Hdfs.
-  assert (Hfind : forall w t b, find_task (to_tasks preds locals c) w = Some t ->
-                  lookup Ts w = Some b -> t_body t = b).
-  { intros w t b Hft Hl. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
-    destruct w as [| w'].
-    - exfalso. apply H0. eapply lookup_some_In. exact Hl.
-    - fold Ts in Hft. rewrite Hl in Hft. injection Hft as <-. reflexivity. }
-  assert (Hcode : forall w t, find_task (to_tasks preds locals c) w = Some t -> code_ok Ts X (t_body t)).
-  { intros w t Hft. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
-    destruct w as [| w'].
-    - injection Hft as <-. simpl.
-      destruct Hok0 as [[Hn Hx] | [Hn Hi]]; [left; repeat split; assumption | right; split; assumption].
-    - fold Ts in Hft. destruct (lookup Ts (S w')) as [b |] eqn:Hl; [| discriminate].
-      injection Hft as <-. simpl. apply lookup_pair_In in Hl.
-      destruct (Hok _ _ Hl) as [[Hn Hx] | [Hn Hi]];
-        [left; repeat split; try assumption; exact (NjT _ _ Hl) | right; split; assumption]. }
-  assert (Hloc : forall w t, find_task (to_tasks preds locals c) w = Some t -> incl (t_locals t) X).
-  { intros w t Hft. unfold to_tasks in Hft. rewrite find_map_tasks in Hft. simpl in Hft.
-    destruct w as [| w'];
-      [injection Hft as <-; apply Hlocx |].
-    destruct (lookup (snd (build c)) (S w')); [injection Hft as <-; apply Hlocx | discriminate]. }
-  apply (dfs_sim _ Ts X Hfind Hcode Hloc _ _ _ _ Hdfs).
-  split; [rewrite Hb0; apply faithful; exact HndTs |].
-  split; [intros l _; reflexivity |].
-  split; [rewrite Hb0; destruct Hok0 as [[Hn Hx] | [Hn Hi]];
-          [left; repeat split; assumption | right; split; assumption] |].
-  rewrite Hf0. intros l [].
+  exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
 Qed.
 
 (** Every complete serializable execution of the job-generating program of
-    [c] ends in a shared state that agrees, outside the NCB-local variables
-    [X], with the state in which the original program [erase c] ends.
+    [c], from a single initial job, ends in a shared state that agrees,
+    outside the NCB-local variables [X], with the state in which the
+    original program [erase c] ends.
 
     Assumptions, as listed in the paper:
     - (V) every specification entry is valid and the entries are stable
       ([Hvalid], [Hstable]): the static checks;
-    - (D) the dependence analysis is sound: the wait sets are complete,
-      and independent jobs commute and do not change each other's
-      conditions ([waits_complete] and the two hypotheses after it);
-    - (S) the execution is serializable ([contiguous]);
-    - (T) each job terminates when run alone;
+    - (D) the dependence analysis is sound: the wait sets are complete
+      ([waits_complete]), and independent jobs do not change each other's
+      conditions; (D+) independent jobs commute on the shared state and
+      on what they spawn ([comm_sp]);
+    - (S+) the execution is serializable: the actions (local steps and
+      forks) of each job are contiguous ([contiguous_f]);
+    - (P) program order is the pre-order of the execution's fork tree
+      ([preorder]), and it is strict;
+    - (T) each job terminates when run alone, and so does the sequential
+      run ([dfs_free]);
     - (A1) after its first newJob, a task reads nothing that a task it
       can spawn writes, and writes nothing that such a task reads or
       writes, outside that task's frame ([spawn_ok_all], Footprint.v);
-      this gives [swap_ok] at each newJob of the sequential run;
-    - (A2) the execution's jobs, in program order, are those of the
-      sequential run ([same_jobs]);
-    - (A3) code outside NCBs does not touch X and contains no inline NCB,
+    - (A2) code outside NCBs does not touch X and contains no inline NCB,
       and NCB bodies do not depend on the initial values of X ([body_ok],
-      [locals]); the vertex ids are distinct ([NoDup]). *)
+      [locals]); the vertex ids are distinct ([NoDup]).
+    The execution starts from the program's job alone, which has overtaken
+    nothing.  [B] records each job at its first action ([blk_f]). *)
 Theorem main_theorem :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
          (nb : task_id -> ncb) (X : list var),
   (forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' -> before a b -> before a' b') ->
+  (forall a, ~ before a a) ->
   (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
   (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
   (forall tx ta tb φax φbx φba,
@@ -215,34 +246,35 @@ Theorem main_theorem :
   forall cfg es cfg' B j0 gs kids,
   c_tasks cfg = to_tasks preds locals c ->
   j_body j0 = fst (build c) -> j_frame j0 = [] ->
-  trace spec cfg es cfg' -> terminal cfg' -> contiguous es -> ids_fresh cfg ->
-  blk spec [] cfg es cfg' B -> waits_complete spec before B ->
-  let U := map fst B in
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B -> waits_complete spec before B ->
+  let U := trace_jobs cfg es in
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
-  (forall a b s s1 s2, In a U -> In b U -> indep_s spec a b ->
-     runs_seq [a; b] s s1 -> runs_seq [b; a] s s2 -> s1 = s2) ->
+  (forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b) ->
   (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
      (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
-  (forall j s, In j U -> exists s', runs_seq [j] s s') ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
   spawn_ok_all (c_tasks cfg) 0%nat ->
   dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
-  forall can, Permutation U can -> StronglySorted before can ->
-  same_jobs can (j0 :: kids) ->
   exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
 Proof.
-  intros c preds locals spec before G nb X Hbj Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
-    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Htr Hterm Hcont Hfresh HB Hwc U Hncb Hci Hpi Htot
-    Hsp Hdff can Hp Hs Hsame.
-  (* (A1) from the syntactic condition *)
+  intros c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc U Hncb Hcomm Hpi Htot
+    Hpre Hsp Hdff.
   assert (Hroot : find_task (c_tasks cfg) 0%nat =
                   Some {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat;
                           t_locals := locals 0%nat |})
     by (rewrite HT; unfold to_tasks; rewrite find_map_tasks; reflexivity).
-  destruct (dfs_free_dfs _ _ _ _ _ Hdff 0%nat (of_task_root _ _ _ j0 Hroot Hb0) Hsp) as [Hdfs _].
-  exact (main_theorem_dfs c preds locals spec before G nb X Hbj Hds Hvalid Hstable Hnd Hok0 Hok
-           Hlocx cfg es cfg' B j0 gs kids HT Hb0 Hf0 Htr Hterm Hcont Hfresh HB Hwc Hncb Hci Hpi
-           Htot Hdfs can Hp Hs Hsame).
+  pose proof (of_task_root _ _ _ j0 Hroot Hb0) as Hot.
+  (* the execution ends where the sequential run does *)
+  rewrite (exec_dfs_sp spec before Hbj Hds Hirr G nb Hvalid Hstable cfg es cfg' B j0 gs kids
+             Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc Hncb Hcomm Hpi Htot Hpre 0%nat Hot Hsp Hdff).
+  (* (A1) from the syntactic condition; the sequential run is the original program *)
+  destruct (dfs_free_dfs _ _ _ _ _ Hdff 0%nat Hot Hsp) as [Hdfs _].
+  exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
 Qed.
 
 (* ================================================================= *)
@@ -322,7 +354,8 @@ Qed.
     JobGen.v         ReconstructAST and Part A ([faithful]).
 
     Canonical.v      sorting a linearization into program order, given
-                     the facts at each job's first step ([sort_correct]).
+                     the facts at each job's first step ([sort_correct]),
+                     for any deterministic notion of run ([sort_correct_r]).
     ProgramOrder.v   Part C up to program order ([program_order],
                      [program_order_ncb]): a complete serializable
                      execution ends where running its jobs one at a time
@@ -335,14 +368,11 @@ Qed.
     Sequential.v     the sequential run of the job-generating program
                      ([dfs]) is a run of whole jobs in pre-order
                      ([dfs_blocks]), if at each newJob the rest of the
-                     parent commutes with the child's subtree (A1); a
-                     complete serializable execution ends where it does
-                     ([dfs_program_order]), if the execution's jobs in
-                     program order are the sequential run's (A2).
+                     parent commutes with the child's subtree (A1).
     Inline.v         the sequential run ends where the original program
                      does, outside the NCB-local variables X ([dfs_sim]),
                      if code outside NCBs does not touch X and NCB bodies
-                     do not depend on the initial values of X (A3).
+                     do not depend on the initial values of X (A2).
                      JobGen passes by value only variables the subtree does
                      not write ([build_args_ro]), so copies stay exact.
                      JobGen.v  It passes no variable that a task other
@@ -359,15 +389,29 @@ Qed.
                      ([spawn_ok_allb_sound]); the running example meets it
                      ([mot_spawn_ok]).
 
-    Assumed, not proved: (A2) is semantic.  It does not follow from the
-    syntactic condition alone: the model's dependence hypotheses compare
-    jobs by their effect on the shared state ([runs_seq] runs code without
-    newJob), so two jobs may count as commuting while one changes a value
-    the other passes to a newJob.  Proving (A2) needs those hypotheses to
-    compare spawned jobs as well, and the linearization and program-order
-    proofs to carry them.  Not covered by the JobGen rule above either: an
-    ancestor that writes a variable after forking a task that writes it
-    too, so that the task's copy to its own child may see the later write.
+    Spawns.v         runs that record the children each job spawns
+                     ([run_body], [pre_run]); the sequential run is a
+                     pre-order run ([dfs_pre_run]), which is unique
+                     ([pre_run_unique]); Part B recording forks
+                     ([linearization_sp]).
+    SpawnOrder.v     the jobs, in the order of their first actions (local
+                     step or fork), give the final state and the trace's
+                     forks ([first_action_run]), and the facts the sorting
+                     needs hold along that order ([first_action_facts]).
+    SpawnExec.v      sorting into program order keeps what each job spawns
+                     (Canonical.v is generic in the state), and under (P)
+                     the sorted run is the pre-order run ([trace_pre_run],
+                     [exec_dfs_sp]).  This replaces the assumption [same_jobs] of
+                     [main_theorem_same_jobs] ([dfs_program_order]).
+
+    Assumed, not proved: (D+) for the tool.  JobGen passes a variable by
+    value only if the subtree does not write it and only the spawner and
+    its ancestors do; an ancestor precedes its descendants both in the
+    trace (S+) and in program order (P), so the two are never swapped.
+    The remaining case, the spawner and an unrelated job that writes a
+    value it passes, is a data dependence the analysis must report.  Not
+    covered by the JobGen rule either: an ancestor that writes a variable
+    after forking a task that writes it too.
     Not modeled: a job that writes a by-value copy
     (2d-array, psdswp pass q and the job mutates it); JobGen does not pass
     such variables, so these benchmarks fall outside the theorem. *)

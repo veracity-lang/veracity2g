@@ -48,7 +48,7 @@ SpawnOrder.vo: SpawnOrder.v Language.vo Commutativity.vo Jobs.vo Linearization.v
 SpawnExec.vo: SpawnExec.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo ProgramOrder.vo Sequential.vo Inline.vo Footprint.vo Spawns.vo SpawnOrder.vo
 	$(COQC) $<
 
-Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo Linearization.vo Stability.vo ProgramOrder.vo JobGen.vo Sequential.vo Inline.vo Footprint.vo
+Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo Linearization.vo Stability.vo ProgramOrder.vo JobGen.vo Sequential.vo Inline.vo Footprint.vo Spawns.vo SpawnOrder.vo SpawnExec.vo
 	$(COQC) $<
 
 JobGen.vo: JobGen.v Language.vo Commutativity.vo Jobs.vo Examples.vo

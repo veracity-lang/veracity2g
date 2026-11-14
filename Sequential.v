@@ -19,7 +19,7 @@
     [dfs_program_order] then composes this with [program_order_ncb]: a
     complete serializable execution ends where the sequential run of its
     initial job does, if the execution's jobs, in program order, are the
-    jobs the sequential run spawns (assumption (A2), [same_jobs]). *)
+    jobs the sequential run spawns (assumed here: [same_jobs]). *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -145,7 +145,7 @@ Proof.
   econstructor; [exact R | apply (IH l2); [exact El | exact Rest]].
 Qed.
 
-(** (A2) Two lists of jobs are the same up to jobs that do nothing. *)
+(** Two lists of jobs are the same up to jobs that do nothing. *)
 Definition same_jobs (l1 l2 : list job) : Prop :=
   map jview (filter nontrivial l1) = map jview (filter nontrivial l2).
 
@@ -181,7 +181,7 @@ Hypothesis Hstable : forall tx ta tb φax φbx φba,
       shared state, in which each parent's rest commutes with each child's
       subtree (A1), ends in [gs] and spawns [kids];
     - [same_jobs]: the execution's jobs in program order are [j0] and
-      [kids] (A2). *)
+      [kids] ([same_jobs]). *)
 Theorem dfs_program_order : forall cfg es cfg' B j0 gs kids,
   trace spec cfg es cfg' -> terminal cfg' -> contiguous es -> ids_fresh cfg ->
   blk spec [] cfg es cfg' B -> waits_complete spec before B ->

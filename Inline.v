@@ -14,7 +14,7 @@
       initializes its locals before reading them ([insensitive]);
     - no job's subtree writes a variable that the job received by value
       ([args_ro]; JobGen's [deps] guarantees it, see [build_args_ro]).
-    These are assumption (A3) in the paper. *)
+    These are assumption (A2) in the paper. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -543,7 +543,7 @@ Proof.
   destruct (Nat.eqb_spec w' w); [injection H as <-; subst; left; reflexivity | right; apply IH; exact H].
 Qed.
 
-(** (A3) for the code of one task: code outside NCBs that does not touch
+(** (A2) for the code of one task: code outside NCBs that does not touch
     X, or an NCB body that does not depend on the initial values of X. *)
 Definition body_ok (X : list var) (b : cmd) : Prop :=
   (no_ncb b = true /\ avoids X b) \/ (no_newjob b = true /\ insensitive X b).
