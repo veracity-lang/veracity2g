@@ -28,12 +28,9 @@
     Then the execution ends where the sequential run does
     ([exec_dfs_sp]), and (A2) is not needed.
 
-    Known work:
-    - (D+) for the tool: a variable passed by value is written only by the
-      spawner and its ancestors (JobGen [owrites]); an ancestor precedes
-      its descendants both in the trace (S+) and in program order (P), so
-      the two are never swapped.  The remaining case, the spawner and an
-      unrelated job, is a data dependence the analysis reports. *)
+    (D+) follows from disjoint footprints ([comm_sp_fp], SpawnExec.v):
+    the footprint of a job includes the guards of its newJobs and the
+    arguments they pass. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.

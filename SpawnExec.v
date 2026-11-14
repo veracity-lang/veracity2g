@@ -7,7 +7,8 @@
     far for each parent ([aruns]), so sorting into program order keeps
     what each job spawns.  Under (P), program order is the pre-order of
     the fork tree, and the sorted run, with the jobs that have nothing to
-    do put back, is the pre-order run from the initial job. *)
+    do put back, is the pre-order run from the initial job.  (D+) holds
+    for jobs with disjoint footprints ([comm_sp_fp]). *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.
@@ -627,7 +628,109 @@ Qed.
 End Recorded.
 
 (* ================================================================= *)
-(** * 6. Executions Are Pre-order Runs *)
+(** * 6. (D+) From Footprints *)
+(* ================================================================= *)
+
+(** Neither job writes a shared name the other mentions.  A job mentions
+    the names of its code, including the guards of its newJobs and the
+    arguments they pass ([cbases]). *)
+Definition disjoint_fp (a b : job) : Prop :=
+  (forall x, In x (shwr a) -> ~ In x (shfp b)) /\ (forall x, In x (shwr b) -> ~ In x (shfp a)).
+
+Lemma recs_tag_other : forall p q cs, q <> p -> recs p (map (fun c => (q, c)) cs) = [].
+Proof.
+  intros p q cs H. apply recs_none. intros x Hx. apply in_map_iff in Hx as [c [<- _]]. exact H.
+Qed.
+
+Section Foot.
+Variable T : task_list.
+
+(** A job run as one block changes only the shared names it writes ... *)
+Lemma block_unch : forall j g s' K, run_body T (j_body j) (merge (j_frame j) (j_lstate j) g) s' K ->
+  forall x, ~ In (base x) (shwr j) -> merge (j_frame j) g s' x = g x.
+Proof.
+  intros j g s' K H x Hx. unfold merge. destruct (memb (base x) (j_frame j)) eqn:Em; [reflexivity |].
+  rewrite (run_body_unch _ _ _ _ _ _ H).
+  - unfold merge. rewrite Em. reflexivity.
+  - intro Hw. rewrite (outside_frame _ _ Hw Hx) in Em. discriminate.
+Qed.
+
+(** ... and depends only on the shared names it mentions. *)
+Lemma block_on : forall j g h s' K, run_body T (j_body j) (merge (j_frame j) (j_lstate j) g) s' K ->
+  eqon (shfp j) g h ->
+  exists s'', run_body T (j_body j) (merge (j_frame j) (j_lstate j) h) s'' K /\
+              eqon (cbases (j_body j)) s' s''.
+Proof.
+  intros j g h s' K H He.
+  apply (run_body_on _ _ _ _ _ H _ _ (incl_refl _)).
+  intros l Hl. unfold merge. destruct (memb (base l) (j_frame j)) eqn:Em; [reflexivity |].
+  apply He. unfold shfp. apply outside_In. split; [exact Hl | apply memb_false; exact Em].
+Qed.
+
+(** (D+) holds for two jobs with distinct ids and disjoint footprints. *)
+Theorem comm_sp_fp : forall a b, j_jid a <> j_jid b -> disjoint_fp a b -> comm_sp T a b.
+Proof.
+  intros a b Hne [D1 D2] s s1 s2 K1 K2 R1 R2.
+  inversion R1 as [| ? ? ? sa Ka ? K1' Ra R1']; subst.
+  inversion R1' as [| ? ? ? sb Kb ? K1'' Rb R1'']; subst.
+  inversion R1''; subst.
+  inversion R2 as [| ? ? ? sb' Kb' ? K2' Rb' R2']; subst.
+  inversion R2' as [| ? ? ? sa' Ka' ? K2'' Ra' R2'']; subst.
+  inversion R2''; subst.
+  (* a sees the same names in either order *)
+  destruct (block_on a s (merge (j_frame b) s sb') sa Ka Ra) as [ta [Ra2 Ea]].
+  { intros l Hl. symmetry. apply (block_unch b s sb' Kb' Rb'). intro W. exact (D2 _ W Hl). }
+  destruct (run_body_det _ _ _ _ _ _ _ Ra2 Ra') as [<- <-].
+  destruct (block_on b s (merge (j_frame a) s sa) sb' Kb' Rb') as [tb [Rb2 Eb]].
+  { intros l Hl. symmetry. apply (block_unch a s sa Ka Ra). intro W. exact (D1 _ W Hl). }
+  destruct (run_body_det _ _ _ _ _ _ _ Rb2 Rb) as [<- <-].
+  split.
+  - extensionality x.
+    destruct (in_dec string_dec (base x) (shwr a)) as [Ia | Ia].
+    + assert (Nb : ~ In (base x) (shwr b)) by (intro W; exact (D1 _ Ia (shwr_shfp _ _ W))).
+      rewrite (block_unch b _ _ _ Rb x Nb).
+      unfold shwr in Ia. apply outside_In in Ia as [Wa Na].
+      unfold merge. apply memb_false in Na. rewrite Na.
+      apply Ea. apply writes_cbases. exact Wa.
+    + destruct (in_dec string_dec (base x) (shwr b)) as [Ib | Ib].
+      * rewrite (block_unch a _ _ _ Ra' x Ia).
+        unfold shwr in Ib. apply outside_In in Ib as [Wb Nb].
+        unfold merge. apply memb_false in Nb. rewrite Nb.
+        symmetry. apply Eb. apply writes_cbases. exact Wb.
+      * rewrite (block_unch b _ _ _ Rb x Ib), (block_unch a _ _ _ Ra x Ia).
+        rewrite (block_unch a _ _ _ Ra' x Ia), (block_unch b _ _ _ Rb' x Ib). reflexivity.
+  - intros p. rewrite !recs_app. simpl. rewrite !app_nil_r.
+    destruct (Nat.eq_dec (j_jid a) p) as [<- | Ha].
+    + rewrite (recs_tag_other _ _ Kb' (fun E => Hne (eq_sym E))). rewrite app_nil_r. reflexivity.
+    + rewrite (recs_tag_other _ _ Ka Ha). rewrite app_nil_r.
+      destruct (Nat.eq_dec (j_jid b) p) as [<- | Hb]; [reflexivity |].
+      rewrite (recs_tag_other _ _ Kb' Hb). reflexivity.
+Qed.
+
+(** A job commutes with itself. *)
+Lemma comm_sp_refl : forall a, comm_sp T a a.
+Proof.
+  intros a s s1 s2 K1 K2 R1 R2. destruct (runs_sp_det T _ _ _ _ _ _ R1 R2) as [<- <-].
+  split; reflexivity.
+Qed.
+
+End Foot.
+
+(** For the jobs of a trace, whose ids are distinct, (D+) follows from
+    disjoint footprints. *)
+Lemma fp_comm_trace : forall spec cfg es cfg', trace spec cfg es cfg' -> ids_fresh cfg ->
+  let U := trace_jobs cfg es in
+  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b) ->
+  forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b.
+Proof.
+  intros spec cfg es cfg' Htr Hf U Hfp a b Ha Hb Hi.
+  destruct (Nat.eq_dec (j_jid a) (j_jid b)) as [E | E].
+  - rewrite (nodup_jid_eq U a b (trace_jobs_nodup spec _ _ _ Htr Hf) Ha Hb E). apply comm_sp_refl.
+  - exact (comm_sp_fp _ a b E (Hfp a b Ha Hb Hi)).
+Qed.
+
+(* ================================================================= *)
+(** * 7. Executions Are Pre-order Runs *)
 (* ================================================================= *)
 
 Definition nonskip (j : job) : bool := match j_body j with SKIP => false | _ => true end.
