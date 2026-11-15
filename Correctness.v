@@ -214,7 +214,9 @@ Qed.
       ([waits_complete]), and of two independent jobs neither writes a
       shared name that the other mentions, the guards and arguments of
       its newJobs included ([disjoint_fp]), or that a condition between
-      the other and some task reads ([cond_disj]); so they commute on
+      the other and some job reads ([cond_disj], together [fp_indep];
+      [main_theorem_static] takes instead the decidable check
+      [tdep_ok] on tasks); so they commute on
       the shared state and on what they spawn ((D+), [comm_sp_fp]), and
       do not change each other's conditions ([cond_pres_fp]);
     - (S+) the execution is serializable: the actions (local steps and
@@ -255,7 +257,7 @@ Theorem main_theorem :
   let U := trace_jobs cfg es in
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
-  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b /\ cond_disj spec a b) ->
+  fp_indep spec U ->
   (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
   (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
   spawn_ok_all (c_tasks cfg) 0%nat ->
@@ -280,6 +282,51 @@ Proof.
   exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
 Qed.
 
+(** (D) as a decidable check on the tasks and the specification: the
+    analysis declares two jobs independent only if their tasks pass
+    [tdep_ok].  The initial job is the root task's. *)
+Corollary main_theorem_static :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
+         (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' -> before a b -> before a' b') ->
+  (forall a, ~ before a a) ->
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_tid j0 = 0%nat -> j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B -> waits_complete spec before B ->
+  let U := trace_jobs cfg es in
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  (forall a b, indep_s spec a b -> tdep_ok (c_tasks cfg) spec (j_tid a) (j_tid b) = true) ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Ht0 Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc U Hncb Hck Htot
+    Hpre Hsp Hdff.
+  apply (main_theorem c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+           cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc Hncb); try assumption.
+  apply (tdep_fp_indep spec cfg es cfg' j0 Htr); [unfold all_jobs; rewrite Hr, Hw; reflexivity | | exact Hck].
+  exists {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat; t_locals := locals 0%nat |}.
+  rewrite Ht0, HT. unfold to_tasks. rewrite find_map_tasks. simpl.
+  split; [reflexivity | split; [exact Hb0 | rewrite Hf0; intros x []]].
+Qed.
+
 (* ================================================================= *)
 (** * 1c. (A1) for the Running Example *)
 (* ================================================================= *)
@@ -298,6 +345,29 @@ Example spawn_ok_rejects :
   spawn_ok_allb
     [ {| t_id := 0%nat; t_body := CSeq (CNewJob 1%nat []) (CAsgn "x" 1%Z); t_preds := []; t_locals := [] |};
       {| t_id := 1%nat; t_body := CAsgn "y" (AVar "x"); t_preds := []; t_locals := [] |} ] 4 0%nat = false.
+Proof. reflexivity. Qed.
+
+(** The check accepts two tasks that write different variables, and
+    rejects them once one reads what the other writes, or once a
+    condition of one reads what the other writes. *)
+Example tdep_ok_accepts :
+  let T := [ {| t_id := 1%nat; t_body := CAsgn "x" 1%Z; t_preds := []; t_locals := [] |};
+             {| t_id := 2%nat; t_body := CAsgn "y" 2%Z; t_preds := []; t_locals := [] |} ] in
+  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false |} 1%nat 2%nat = true.
+Proof. reflexivity. Qed.
+
+Example tdep_ok_rejects :
+  let T := [ {| t_id := 1%nat; t_body := CAsgn "x" 1%Z; t_preds := []; t_locals := [] |};
+             {| t_id := 2%nat; t_body := CAsgn "y" (AVar "x"); t_preds := []; t_locals := [] |} ] in
+  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false |} 1%nat 2%nat = false.
+Proof. reflexivity. Qed.
+
+Example tdep_ok_rejects_cond :
+  let T := [ {| t_id := 1%nat; t_body := CAsgn "x" 1%Z; t_preds := []; t_locals := [] |};
+             {| t_id := 2%nat; t_body := CAsgn "y" 2%Z; t_preds := []; t_locals := [] |} ] in
+  tdep_ok T {| sp_cond := fun u v => if andb (Nat.eqb u 2) (Nat.eqb v 2)
+                                     then Some (CEq (CEVar (VGl "x")) (CENum 0)) else None;
+               sp_dep := fun _ _ => false |} 1%nat 2%nat = false.
 Proof. reflexivity. Qed.
 
 (* ================================================================= *)
@@ -406,12 +476,18 @@ Qed.
                      the sorted run is the pre-order run ([trace_pre_run],
                      [exec_dfs_sp]).  This replaces the assumption [same_jobs] of
                      [main_theorem_same_jobs] ([dfs_program_order]).
+                     (D) from footprints ([comm_sp_fp], [cond_pres_fp]),
+                     and the footprints from a decidable check on tasks
+                     ([tdep_ok], [tdep_fp_indep]).
 
     (D+) is not assumed, nor is it that independent jobs do not change
     each other's conditions: [main_theorem] derives both from disjoint
-    footprints ([comm_sp_fp], [cond_pres_fp]).  Assumed, not proved: that the tool's
-    dependence analysis relates any two jobs whose footprints conflict,
-    as for (D) in general.  Not covered by the JobGen rule: an ancestor
+    footprints ([comm_sp_fp], [cond_pres_fp]); [main_theorem_static]
+    derives the footprints from a decidable check on tasks and the
+    specification ([tdep_ok], [tdep_fp_indep]).  Assumed, not proved:
+    that the tool's dependence analysis relates any two jobs whose tasks
+    fail the check.  The implementation does not count the variables of
+    conditions as reads, so this part is not argued for it.  Not covered by the JobGen rule: an ancestor
     that writes a variable after forking a task that writes it too.
     Not modeled: a job that writes a by-value copy
     (2d-array, psdswp pass q and the job mutates it); JobGen does not pass

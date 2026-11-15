@@ -778,34 +778,136 @@ Proof.
   - rewrite (IHp g h sf sg (eqon_appl _ _ _ _ H)), (IHq g h sf sg (eqon_appr _ _ _ _ H)). reflexivity.
 Qed.
 
-(** [x] writes no shared name that a condition between [a] and another
-    task reads. *)
-Definition cond_disj (spec : sched_spec) (x a : job) : Prop :=
-  forall t φ, (sp_cond spec (j_tid a) t = Some φ \/ sp_cond spec t (j_tid a) = Some φ) ->
+(** [x] writes no shared name that the condition between [a] and [c]
+    reads. *)
+Definition cond_disj (spec : sched_spec) (x a c : job) : Prop :=
+  forall φ, (sp_cond spec (j_tid a) (j_tid c) = Some φ \/ sp_cond spec (j_tid c) (j_tid a) = Some φ) ->
   forall y, In y (shwr x) -> ~ In y (cfp φ).
 
-(** Then running [x] does not change [a]'s conditions. *)
-Lemma cond_pres_fp : forall spec x a c s s', cond_disj spec x a -> runs_seq [x] s s' ->
+(** Then running [x] does not change that condition. *)
+Lemma cond_pres_fp : forall spec x a c s s', cond_disj spec x a c -> runs_seq [x] s s' ->
   (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s').
 Proof.
   intros spec x a c s s' D R.
   assert (E : forall φ, (sp_cond spec (j_tid a) (j_tid c) = Some φ \/ sp_cond spec (j_tid c) (j_tid a) = Some φ) ->
               forall sf sg, cond_eval s sf sg φ = cond_eval s' sf sg φ).
   { intros φ Hφ sf sg. apply cond_eval_on. intros l Hl. symmetry. apply (list_unch [x] s s' l R).
-    simpl. rewrite app_nil_r. intro W. exact (D _ _ Hφ _ W Hl). }
+    simpl. rewrite app_nil_r. intro W. exact (D _ Hφ _ W Hl). }
   split; intros [φ [Hs He]]; exists φ; split; try exact Hs;
     [rewrite <- (E φ (or_introl Hs)) | rewrite <- (E φ (or_intror Hs))]; exact He.
 Qed.
 
-(** Footprint form of (D) on the jobs of a trace: (D+) and preservation
-    of conditions. *)
-Lemma fp_cond_trace : forall spec (U : list job),
-  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b /\ cond_disj spec a b) ->
+(** The footprint form of (D) on the jobs of a trace. *)
+Definition fp_indep (spec : sched_spec) (U : list job) : Prop :=
+  forall a b, In a U -> In b U -> indep_s spec a b ->
+    disjoint_fp a b /\ forall c, In c U -> cond_disj spec a b c.
+
+(** It gives preservation of conditions. *)
+Lemma fp_cond_trace : forall spec U, fp_indep spec U ->
   forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
      (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s').
 Proof.
-  intros spec U Hfp x a c s s' Hx Ha _ Hi R.
-  exact (cond_pres_fp spec x a c s s' (proj2 (Hfp x a Hx Ha Hi)) R).
+  intros spec U Hfp x a c s s' Hx Ha Hc Hi R.
+  exact (cond_pres_fp spec x a c s s' (proj2 (Hfp x a Hx Ha Hi) c Hc) R).
+Qed.
+
+(* ================================================================= *)
+(** * 6b. A Decidable Check for (D) *)
+(* ================================================================= *)
+
+(** The frame that every job of task [t] holds: the task's locals,
+    except for the root task, whose job holds nothing. *)
+Definition tframe (t : task) : list var := if Nat.eqb (t_id t) 0 then [] else t_locals t.
+Definition tfp (t : task) : list var := outside (tframe t) (cbases (t_body t)).
+Definition twr (t : task) : list var := outside (tframe t) (writes (t_body t)).
+
+Definition disj_b (xs ys : list var) : bool := forallb (fun x => negb (memb x ys)) xs.
+
+Lemma disj_b_sound : forall xs ys, disj_b xs ys = true -> forall x, In x xs -> ~ In x ys.
+Proof.
+  intros xs ys H x Hx. unfold disj_b in H. rewrite forallb_forall in H.
+  apply memb_false. apply negb_true_iff. exact (H x Hx).
+Qed.
+
+Definition cond_ok_b (w : list var) (o : option cond) : bool :=
+  match o with Some φ => disj_b w (cfp φ) | None => true end.
+
+(** Tasks [u] and [v] are in [T], neither writes a shared name the other
+    mentions, and [u] writes no shared name read by a condition between
+    [v] and a task of [T]. *)
+Definition tdep_ok (T : task_list) (spec : sched_spec) (u v : task_id) : bool :=
+  match find_task T u, find_task T v with
+  | Some tu, Some tv =>
+      disj_b (twr tu) (tfp tv) && disj_b (twr tv) (tfp tu) &&
+      forallb (fun w => cond_ok_b (twr tu) (sp_cond spec v w) && cond_ok_b (twr tu) (sp_cond spec w v))
+              (map t_id T)
+  | _, _ => false
+  end.
+
+Lemma find_task_id : forall T w t, find_task T w = Some t -> t_id t = w /\ In t T.
+Proof.
+  induction T as [| t0 T IH]; simpl; intros w t H; [discriminate |].
+  destruct (Nat.eqb (t_id t0) w) eqn:E.
+  - injection H as <-. apply Nat.eqb_eq in E. auto.
+  - destruct (IH w t H) as [? ?]. auto.
+Qed.
+
+(** [j] runs the whole code of a task of [T] and holds at least its frame. *)
+Definition job_of (T : task_list) (j : job) : Prop :=
+  exists t, find_task T (j_tid j) = Some t /\ j_body j = t_body t /\ incl (tframe t) (j_frame j).
+
+Lemma job_of_fp : forall T j t, find_task T (j_tid j) = Some t -> j_body j = t_body t ->
+  incl (tframe t) (j_frame j) -> incl (shfp j) (tfp t) /\ incl (shwr j) (twr t).
+Proof.
+  intros T j t _ Hb Hf. unfold shfp, shwr, tfp, twr. rewrite Hb.
+  split; intros x Hx; apply outside_In in Hx as [H1 H2]; apply outside_In;
+    (split; [exact H1 | intro H3; exact (H2 (Hf x H3))]).
+Qed.
+
+Lemma step_tasks : forall spec c e c', config_step spec c e c' -> c_tasks c' = c_tasks c.
+Proof. intros spec c e c' H. inversion H; reflexivity. Qed.
+
+(** Every forked job is a whole job of a task of [T]. *)
+Lemma forked_job_of : forall spec cfg es cfg', trace spec cfg es cfg' ->
+  forall c, In c (forked es) -> job_of (c_tasks cfg) c.
+Proof.
+  intros spec cfg es cfg' H. induction H as [cfg | cfg1 e cfg2 es cfg3 Hs H IH]; [intros c [] |].
+  intros c Hc. rewrite <- (step_tasks _ _ _ _ Hs).
+  destruct e; simpl in Hc; try exact (IH c Hc).
+  destruct Hc as [<- | Hc]; [| exact (IH c Hc)].
+  inversion Hs; subst.
+  match goal with Hf : find_task _ _ = Some ?t |- _ =>
+    destruct (find_task_id _ _ _ Hf) as [Et _];
+    exists t; simpl; rewrite Et; split; [exact Hf | split; [reflexivity |]] end.
+  unfold tframe. destruct (Nat.eqb (t_id t) 0); [intros x [] |].
+  intros x Hx. apply in_or_app. right. exact Hx.
+Qed.
+
+(** The check gives the footprint form of (D) for the jobs of a trace
+    whose initial job is the root task's. *)
+Theorem tdep_fp_indep : forall spec cfg es cfg' j0, trace spec cfg es cfg' ->
+  all_jobs cfg = [j0] -> job_of (c_tasks cfg) j0 ->
+  (forall a b, indep_s spec a b -> tdep_ok (c_tasks cfg) spec (j_tid a) (j_tid b) = true) ->
+  fp_indep spec (trace_jobs cfg es).
+Proof.
+  intros spec cfg es cfg' j0 Htr Hall H0 Hck.
+  set (T := c_tasks cfg) in *.
+  assert (Hj : forall j, In j (trace_jobs cfg es) -> job_of T j).
+  { unfold trace_jobs. rewrite Hall. intros j [<- | Hj]; [exact H0 | exact (forked_job_of _ _ _ _ Htr j Hj)]. }
+  intros a b Ha Hb Hi. specialize (Hck a b Hi). unfold tdep_ok in Hck.
+  destruct (Hj a Ha) as [ta [Fa [Ba Ia]]]. destruct (Hj b Hb) as [tb [Fb [Bb Ib]]].
+  rewrite Fa, Fb in Hck. apply andb_prop in Hck as [Hck Hc]. apply andb_prop in Hck as [D1 D2].
+  destruct (job_of_fp T a ta Fa Ba Ia) as [FPa WRa]. destruct (job_of_fp T b tb Fb Bb Ib) as [FPb WRb].
+  split; [split |].
+  - intros x Wx Fx. exact (disj_b_sound _ _ D1 x (WRa x Wx) (FPb x Fx)).
+  - intros x Wx Fx. exact (disj_b_sound _ _ D2 x (WRb x Wx) (FPa x Fx)).
+  - intros c Hcu φ Hφ y Wy. destruct (Hj c Hcu) as [tc [Fc _]].
+    destruct (find_task_id _ _ _ Fc) as [Ec Inc].
+    rewrite forallb_forall in Hc.
+    assert (Hin : In (j_tid c) (map t_id T)) by (rewrite <- Ec; apply in_map; exact Inc).
+    destruct (andb_prop _ _ (Hc _ Hin)) as [C1 C2].
+    destruct Hφ as [Hφ | Hφ]; [rewrite Hφ in C1 | rewrite Hφ in C2]; simpl in *;
+      [exact (disj_b_sound _ _ C1 y (WRa y Wy)) | exact (disj_b_sound _ _ C2 y (WRa y Wy))].
 Qed.
 
 (* ================================================================= *)
