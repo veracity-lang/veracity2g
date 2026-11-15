@@ -211,11 +211,12 @@ Qed.
     - (V) every specification entry is valid and the entries are stable
       ([Hvalid], [Hstable]): the static checks;
     - (D) the dependence analysis is sound: the wait sets are complete
-      ([waits_complete]), independent jobs do not change each other's
-      conditions, and neither writes a shared name that the other
-      mentions, the guards and arguments of its newJobs included
-      ([disjoint_fp]); so they commute on the shared state and on what
-      they spawn ((D+), [comm_sp_fp]);
+      ([waits_complete]), and of two independent jobs neither writes a
+      shared name that the other mentions, the guards and arguments of
+      its newJobs included ([disjoint_fp]), or that a condition between
+      the other and some task reads ([cond_disj]); so they commute on
+      the shared state and on what they spawn ((D+), [comm_sp_fp]), and
+      do not change each other's conditions ([cond_pres_fp]);
     - (S+) the execution is serializable: the actions (local steps and
       forks) of each job are contiguous ([contiguous_f]);
     - (P) program order is the pre-order of the execution's fork tree
@@ -254,9 +255,7 @@ Theorem main_theorem :
   let U := trace_jobs cfg es in
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
-  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b) ->
-  (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
-     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
+  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b /\ cond_disj spec a b) ->
   (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
   (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
   spawn_ok_all (c_tasks cfg) 0%nat ->
@@ -264,7 +263,7 @@ Theorem main_theorem :
   exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
 Proof.
   intros c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
-    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc U Hncb Hcomm Hpi Htot
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc U Hncb Hcomm Htot
     Hpre Hsp Hdff.
   assert (Hroot : find_task (c_tasks cfg) 0%nat =
                   Some {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat;
@@ -273,8 +272,9 @@ Proof.
   pose proof (of_task_root _ _ _ j0 Hroot Hb0) as Hot.
   (* the execution ends where the sequential run does *)
   rewrite (exec_dfs_sp spec before Hbj Hds Hirr G nb Hvalid Hstable cfg es cfg' B j0 gs kids
-             Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc Hncb (fp_comm_trace spec cfg es cfg' Htr Hfresh Hcomm)
-             Hpi Htot Hpre 0%nat Hot Hsp Hdff).
+             Hr Hw Ho Htr Hterm Hcont Hfresh HB Hwc Hncb
+             (fp_comm_trace spec cfg es cfg' Htr Hfresh (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi)))
+             (fp_cond_trace spec U Hcomm) Htot Hpre 0%nat Hot Hsp Hdff).
   (* (A1) from the syntactic condition; the sequential run is the original program *)
   destruct (dfs_free_dfs _ _ _ _ _ Hdff 0%nat Hot Hsp) as [Hdfs _].
   exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
@@ -407,8 +407,9 @@ Qed.
                      [exec_dfs_sp]).  This replaces the assumption [same_jobs] of
                      [main_theorem_same_jobs] ([dfs_program_order]).
 
-    (D+) is not assumed: [main_theorem] derives it from disjoint
-    footprints ([comm_sp_fp]).  Assumed, not proved: that the tool's
+    (D+) is not assumed, nor is it that independent jobs do not change
+    each other's conditions: [main_theorem] derives both from disjoint
+    footprints ([comm_sp_fp], [cond_pres_fp]).  Assumed, not proved: that the tool's
     dependence analysis relates any two jobs whose footprints conflict,
     as for (D) in general.  Not covered by the JobGen rule: an ancestor
     that writes a variable after forking a task that writes it too.

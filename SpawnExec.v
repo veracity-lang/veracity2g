@@ -729,6 +729,85 @@ Proof.
   - exact (comm_sp_fp _ a b E (Hfp a b Ha Hb Hi)).
 Qed.
 
+(** Conditions read only the shared names they mention: plain shared
+    variables and the arrays they index. *)
+Fixpoint cefp (e : cexp) : list var :=
+  match e with
+  | CENum _ => []
+  | CEVar (VGl x) => [x]
+  | CEVar _ => []
+  | CEArr a e1 => a :: cefp e1
+  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 => cefp e1 ++ cefp e2
+  end.
+
+Fixpoint cfp (φ : cond) : list var :=
+  match φ with
+  | CTrue => []
+  | CNot p => cfp p
+  | CAnd p q | COr p q => cfp p ++ cfp q
+  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cefp e1 ++ cefp e2
+  end.
+
+Lemma eqon_appl : forall l1 l2 g h, eqon (l1 ++ l2) g h -> eqon l1 g h.
+Proof. intros l1 l2 g h H l Hl. apply H. apply in_or_app. left. exact Hl. Qed.
+
+Lemma eqon_appr : forall l1 l2 g h, eqon (l1 ++ l2) g h -> eqon l2 g h.
+Proof. intros l1 l2 g h H l Hl. apply H. apply in_or_app. right. exact Hl. Qed.
+
+Lemma ceval_on : forall e g h sf sg, eqon (cefp e) g h -> ceval g sf sg e = ceval h sf sg e.
+Proof.
+  induction e as [n | v | a e1 IH | e1 IH1 e2 IH2 | e1 IH1 e2 IH2 | e1 IH1 e2 IH2
+                 | e1 IH1 e2 IH2 | e1 IH1 e2 IH2]; intros g h sf sg H; simpl in *;
+    try (rewrite (IH1 g h sf sg (eqon_appl _ _ _ _ H)), (IH2 g h sf sg (eqon_appr _ _ _ _ H));
+         reflexivity).
+  - reflexivity.
+  - destruct v as [x | x | x]; simpl; [apply H; simpl; left; reflexivity | reflexivity | reflexivity].
+  - rewrite (IH g h sf sg) by (intros l Hl; apply H; right; exact Hl).
+    apply H. simpl. left. reflexivity.
+Qed.
+
+Lemma cond_eval_on : forall φ g h sf sg, eqon (cfp φ) g h -> cond_eval g sf sg φ = cond_eval h sf sg φ.
+Proof.
+  induction φ as [| p IH | p IHp q IHq | p IHp q IHq | e1 e2 | e1 e2 | e1 e2]; intros g h sf sg H;
+    simpl in *;
+    try (rewrite (ceval_on e1 g h sf sg (eqon_appl _ _ _ _ H)),
+                 (ceval_on e2 g h sf sg (eqon_appr _ _ _ _ H)); reflexivity).
+  - reflexivity.
+  - rewrite (IH g h sf sg H). reflexivity.
+  - rewrite (IHp g h sf sg (eqon_appl _ _ _ _ H)), (IHq g h sf sg (eqon_appr _ _ _ _ H)). reflexivity.
+  - rewrite (IHp g h sf sg (eqon_appl _ _ _ _ H)), (IHq g h sf sg (eqon_appr _ _ _ _ H)). reflexivity.
+Qed.
+
+(** [x] writes no shared name that a condition between [a] and another
+    task reads. *)
+Definition cond_disj (spec : sched_spec) (x a : job) : Prop :=
+  forall t φ, (sp_cond spec (j_tid a) t = Some φ \/ sp_cond spec t (j_tid a) = Some φ) ->
+  forall y, In y (shwr x) -> ~ In y (cfp φ).
+
+(** Then running [x] does not change [a]'s conditions. *)
+Lemma cond_pres_fp : forall spec x a c s s', cond_disj spec x a -> runs_seq [x] s s' ->
+  (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s').
+Proof.
+  intros spec x a c s s' D R.
+  assert (E : forall φ, (sp_cond spec (j_tid a) (j_tid c) = Some φ \/ sp_cond spec (j_tid c) (j_tid a) = Some φ) ->
+              forall sf sg, cond_eval s sf sg φ = cond_eval s' sf sg φ).
+  { intros φ Hφ sf sg. apply cond_eval_on. intros l Hl. symmetry. apply (list_unch [x] s s' l R).
+    simpl. rewrite app_nil_r. intro W. exact (D _ _ Hφ _ W Hl). }
+  split; intros [φ [Hs He]]; exists φ; split; try exact Hs;
+    [rewrite <- (E φ (or_introl Hs)) | rewrite <- (E φ (or_intror Hs))]; exact He.
+Qed.
+
+(** Footprint form of (D) on the jobs of a trace: (D+) and preservation
+    of conditions. *)
+Lemma fp_cond_trace : forall spec (U : list job),
+  (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b /\ cond_disj spec a b) ->
+  forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
+     (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s').
+Proof.
+  intros spec U Hfp x a c s s' Hx Ha _ Hi R.
+  exact (cond_pres_fp spec x a c s s' (proj2 (Hfp x a Hx Ha Hi)) R).
+Qed.
+
 (* ================================================================= *)
 (** * 7. Executions Are Pre-order Runs *)
 (* ================================================================= *)
