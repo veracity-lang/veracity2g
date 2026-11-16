@@ -19,6 +19,9 @@
       the NCB-local variables (Inline.v [dfs_sim], with Part A).  Proved,
       under the assumptions listed at [main_theorem].
 
+    Interleave.v weakens serializability to [interleave_ok], which allows
+    independent jobs to interleave ([main_theorem_interleave]).
+
     This file states the whole as [main_theorem], Part C up to program
     order as [program_order_main], Part B as [serializable], and
     instantiates the swap step for the running example.
@@ -49,6 +52,7 @@ Require Import SpawnOrder.
 Require Import SpawnExec.
 Require Import WaitsComplete.
 Require Import Spawners.
+Require Import Interleave.
 
 Open Scope string_scope.
 
@@ -391,6 +395,112 @@ Proof.
   exact (created_in_order spec cfg cfg' es j0 L Htr Hfresh Hall HL rk Hspw a k tk Ha Hk Hpo Htk Hu Hl).
 Qed.
 
+(** [main_theorem] with (S) weakened ([interleave_ok], Interleave.v):
+    the actions of two jobs may interleave when the one that acts in
+    between is independent of the other and had overtaken no job at its
+    first action. *)
+Theorem main_theorem_i :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
+         (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', j_jid a = j_jid a' -> j_jid b = j_jid b' -> before a b -> before a' b') ->
+  (forall a, ~ before a a) ->
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B -> waits_complete spec before B ->
+  let U := trace_jobs cfg es in
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  fp_indep spec U ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil Hwc U Hncb Hcomm Htot
+    Hpre Hsp Hdff.
+  assert (Hroot : find_task (c_tasks cfg) 0%nat =
+                  Some {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat;
+                          t_locals := locals 0%nat |})
+    by (rewrite HT; unfold to_tasks; rewrite find_map_tasks; reflexivity).
+  pose proof (of_task_root _ _ _ j0 Hroot Hb0) as Hot.
+  (* the execution ends where the sequential run does *)
+  rewrite (exec_dfs_sp_i spec before Hbj Hds Hirr G nb Hvalid Hstable cfg es cfg' B j0 gs kids
+             Hr Hw Ho Htr Hterm Hfresh HB Hil Hwc Hncb (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi))
+             (fp_comm_trace spec cfg es cfg' Htr Hfresh (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi)))
+             (fp_cond_trace spec U Hcomm) Htot Hpre 0%nat Hot Hsp Hdff).
+  (* (A1) from the syntactic condition; the sequential run is the original program *)
+  destruct (dfs_free_dfs _ _ _ _ _ Hdff 0%nat Hot Hsp) as [Hdfs _].
+  exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
+Qed.
+
+(** [main_theorem_spawners] with (S) weakened to [interleave_ok]. *)
+Theorem main_theorem_interleave :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B ->
+  let U := trace_jobs cfg es in
+  (forall L, preorder (forks_of es) j0 L ->
+     forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
+       find_task (c_tasks cfg) (j_tid y) = Some ty ->
+       reach (forks_of es) a y \/ In (j_tid a) (t_preds ty) \/ In (j_tid a) (sp_later spec (j_tid y))) ->
+  (exists rk, spawners_ok spec (c_tasks cfg) j0 rk) ->
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  fp_indep spec U ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred [rk Hspw] Hncb Hcomm Htot Hsp Hdff.
+  assert (Hall : all_jobs cfg = [j0]) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
+  destruct (forks_bounds spec cfg es cfg' Htr Hfresh) as [Hb1 _].
+  destruct (preorder_exists (forks_of es) (c_next cfg')
+              (fun p c H => let '(conj a (conj _ b)) := Hb1 p c H in conj a b) j0) as [L HL].
+  pose proof (L_nodup spec cfg cfg' es j0 L Htr Hfresh HL) as HndL.
+  assert (Hc : forall a k tk, In a U -> In k (forked es) -> po L a k -> WaitsComplete.rel spec a k ->
+                 find_task (c_tasks cfg) (j_tid k) = Some tk -> In (j_tid a) (t_preds tk) ->
+                 ~ In (j_tid a) (sp_later spec (j_tid k)) -> (j_jid a < j_jid k)%nat).
+  { intros a k tk Ha Hk Hpo _ Htk Hu Hl.
+    exact (created_in_order spec cfg cfg' es j0 L Htr Hfresh Hall HL rk Hspw a k tk Ha Hk Hpo Htk Hu Hl). }
+  apply (main_theorem_i c preds locals spec (po L) G nb X (po_jid L) (fun a => po_irrefl L a HndL)
+           Hds Hvalid Hstable Hnd Hok0 Hok Hlocx cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho
+           Htr Hterm Hfresh HB Hil
+           (waits_complete_po spec cfg cfg' es j0 L Htr Hfresh Hall HL (Hpred L HL) Hc B HB)
+           Hncb Hcomm Htot); [| exact Hsp | exact Hdff].
+  intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
+Qed.
+
 (** (D) as a decidable check on the tasks and the specification: the
     analysis declares two jobs independent only if their tasks pass
     [tdep_ok].  The initial job is the root task's. *)
@@ -604,6 +714,21 @@ Qed.
                      the children of the earlier ones are created first
                      ([ord_of_cr], [cr_chain]).  [main_theorem_spawners]
                      replaces (H2) by [spawners_ok].
+    Interleave.v     (S) weakened to [interleave_ok]: a job that acts
+                     between two actions of another is independent of it
+                     and had overtaken no job at its first action.  Running
+                     the jobs one at a time in first-action order still
+                     ends in the final state ([interleave_run]): each
+                     action moves left past the runs of the jobs that
+                     started after its job, which interleave with it and
+                     so have disjoint footprints.  The re-check facts
+                     carry over: a job that nothing straddles sees the
+                     state of the jobs before it, and one that something
+                     straddles has overtaken nothing, so its facts do not
+                     depend on the state.  [main_theorem_interleave] is
+                     [main_theorem_spawners] under [interleave_ok].
+                     Contiguous traces satisfy it
+                     ([contiguous_interleave_ok]).
 
     (D+) is not assumed, nor is it that independent jobs do not change
     each other's conditions: [main_theorem] derives both from disjoint
