@@ -47,6 +47,7 @@ Require Import Footprint.
 Require Import Spawns.
 Require Import SpawnOrder.
 Require Import SpawnExec.
+Require Import WaitsComplete.
 
 Open Scope string_scope.
 
@@ -282,6 +283,63 @@ Proof.
   exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
 Qed.
 
+(** Program order is the pre-order of the execution's fork tree, and the
+    wait sets are complete ([waits_complete_po], WaitsComplete.v) given
+    two facts about the dependence analysis, for that order: (H1) a
+    related job that precedes y is an ancestor of y, or its task is a
+    predecessor of y's task, waited on at the spawn ([t_preds]) or with
+    WaitNewTask ([sp_later]); (H2) a related job of a predecessor waited
+    on only at the spawn, that precedes a forked job k, is created before
+    k (the implementation's [order_spawners]). *)
+Theorem main_theorem_po :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B ->
+  let U := trace_jobs cfg es in
+  (forall L, preorder (forks_of es) j0 L ->
+     (forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
+        find_task (c_tasks cfg) (j_tid y) = Some ty ->
+        reach (forks_of es) a y \/ In (j_tid a) (t_preds ty) \/ In (j_tid a) (sp_later spec (j_tid y))) /\
+     (forall a k tk, In a U -> In k (forked es) -> po L a k -> WaitsComplete.rel spec a k ->
+        find_task (c_tasks cfg) (j_tid k) = Some tk -> In (j_tid a) (t_preds tk) ->
+        ~ In (j_tid a) (sp_later spec (j_tid k)) -> (j_jid a < j_jid k)%nat)) ->
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  fp_indep spec U ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB U Hord Hncb Hcomm Htot Hsp Hdff.
+  destruct (forks_bounds spec cfg es cfg' Htr Hfresh) as [Hb1 _].
+  destruct (preorder_exists (forks_of es) (c_next cfg')
+              (fun p c H => let '(conj a (conj _ b)) := Hb1 p c H in conj a b) j0) as [L HL].
+  destruct (Hord L HL) as [Hp Hc].
+  assert (Hall : all_jobs cfg = [j0]) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
+  pose proof (L_nodup spec cfg cfg' es j0 L Htr Hfresh HL) as HndL.
+  apply (main_theorem c preds locals spec (po L) G nb X (po_jid L) (fun a => po_irrefl L a HndL)
+           Hds Hvalid Hstable Hnd Hok0 Hok Hlocx cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho
+           Htr Hterm Hcont Hfresh HB (waits_complete_po spec cfg cfg' es j0 L Htr Hfresh Hall HL Hp Hc B HB)
+           Hncb Hcomm Htot); [| exact Hsp | exact Hdff].
+  intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
+Qed.
+
 (** (D) as a decidable check on the tasks and the specification: the
     analysis declares two jobs independent only if their tasks pass
     [tdep_ok].  The initial job is the root task's. *)
@@ -479,6 +537,15 @@ Qed.
                      (D) from footprints ([comm_sp_fp], [cond_pres_fp]),
                      and the footprints from a decidable check on tasks
                      ([tdep_ok], [tdep_fp_indep]).
+    WaitsComplete.v  the wait sets are complete for program order taken
+                     as the pre-order of the fork tree ([waits_complete_po]),
+                     if the analysis relates the tasks of related jobs
+                     (H1) and a job of a predecessor waited on only at the
+                     spawn is created first (H2).  A job created later
+                     descends from a job that exists now and may spawn its
+                     task ([created_by]), which WaitNewTask excludes.
+                     [main_theorem_po] drops [before], its properties and
+                     [waits_complete].
 
     (D+) is not assumed, nor is it that independent jobs do not change
     each other's conditions: [main_theorem] derives both from disjoint
