@@ -450,16 +450,17 @@ Qed.
 (** The facts at a job p's first action, from the re-check at that point
     ([still_ok]), the views of the later jobs, and the completeness of the
     wait sets there. *)
-Lemma facts_core : forall p c post jr1 jr2,
+(** [facts_core] in any state where the re-check holds. *)
+Lemma facts_core_s : forall s p c post jr1 jr2,
   ids_fresh c -> In p (c_running c) -> c_running c = jr1 ++ p :: jr2 ->
-  still_ok spec (c_gstate c) p (jr1 ++ jr2 ++ map fst (c_waiting c)) (c_waiting c) (c_over c) ->
+  still_ok spec s p (jr1 ++ jr2 ++ map fst (c_waiting c)) (c_waiting c) (c_over c) ->
   NoDup (map (fun x => j_jid (fst x)) post) ->
   ~ In (j_jid p) (map (fun x => j_jid (fst x)) post) ->
   (forall y c' y0, In (y, c') post -> In y0 (all_jobs c) -> j_jid y0 = j_jid y -> same y0 y) ->
   waits_at p c post ->
-  facts_at before indep_s cond_s p (map fst post) (c_gstate c).
+  facts_at before indep_s cond_s p (map fst post) s.
 Proof.
-  intros p c post jr1 jr2 Hfc Hp Erun [Ok1 OkF] Hnd Hpn Hview0 Hwc0.
+  intros s p c post jr1 jr2 Hfc Hp Erun [Ok1 OkF] Hnd Hpn Hview0 Hwc0.
   set (others := jr1 ++ jr2 ++ map fst (c_waiting c)) in *.
   assert (Hview : forall y y0, In y (map fst post) -> In y0 (all_jobs c) -> j_jid y0 = j_jid y -> same y0 y).
   { intros y y0 Hy Hy0 Ey. apply in_map_iff in Hy as [[y' c'] [Ey' Hy]]. simpl in Ey'. subst y'.
@@ -560,6 +561,16 @@ Proof.
       * apply (cl_wait _ _ _ _ y0 w); [exact Cy | exact Hw | exact Hm0o | rewrite Em; exact Hj].
     + exfalso. exact (Ht (Ok3 y0 w Cy Hw)).
 Qed.
+
+Lemma facts_core : forall p c post jr1 jr2,
+  ids_fresh c -> In p (c_running c) -> c_running c = jr1 ++ p :: jr2 ->
+  still_ok spec (c_gstate c) p (jr1 ++ jr2 ++ map fst (c_waiting c)) (c_waiting c) (c_over c) ->
+  NoDup (map (fun x => j_jid (fst x)) post) ->
+  ~ In (j_jid p) (map (fun x => j_jid (fst x)) post) ->
+  (forall y c' y0, In (y, c') post -> In y0 (all_jobs c) -> j_jid y0 = j_jid y -> same y0 y) ->
+  waits_at p c post ->
+  facts_at before indep_s cond_s p (map fst post) (c_gstate c).
+Proof. intros. eapply facts_core_s; eassumption. Qed.
 
 Lemma facts_snapshot : forall B, waits_complete B ->
   forall S cfg es cfg', blk spec S cfg es cfg' B -> ids_fresh cfg ->

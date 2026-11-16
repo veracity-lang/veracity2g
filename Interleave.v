@@ -380,6 +380,183 @@ Proof.
   - right. exact (IH x Hx).
 Qed.
 
+(** Actions are deterministic. *)
+Lemma act_det : forall k g k1 g1 o1 k2 g2 o2, act k g k1 g1 o1 -> act k g k2 g2 o2 ->
+  k1 = k2 /\ g1 = g2 /\ o1 = o2.
+Proof.
+  intros k g k1 g1 o1 k2 g2 o2 H1 H2.
+  destruct H1 as [k g b1 s1 Hs1 | k g tid1 args1 rest1 t1 Hh1 Ht1];
+    inversion H2 as [k' g' b2 s2 Hs2 | k' g' tid2 args2 rest2 t2 Hh2 Ht2]; subst.
+  - destruct (step_det _ _ _ _ _ _ Hs1 Hs2) as [-> ->]. auto.
+  - exfalso. exact (head_newjob_stuck _ _ _ _ _ _ _ Hh2 Hs1).
+  - exfalso. exact (head_newjob_stuck _ _ _ _ _ _ _ Hh1 Hs2).
+  - rewrite Hh1 in Hh2. injection Hh2 as <- <- <-. rewrite Ht1 in Ht2. injection Ht2 as <-. auto.
+Qed.
+
+Lemma act_skip : forall k g k' g' o, j_body k = SKIP -> ~ act k g k' g' o.
+Proof.
+  intros k g k' g' o Hs H. destruct H as [k g b s' Hst | k g tid args rest t Hh Ht].
+  - rewrite Hs in Hst. exact (skip_no_step _ _ _ Hst).
+  - rewrite Hs in Hh. discriminate.
+Qed.
+
+(** A run that stops early is a prefix of a run to the end. *)
+Lemma prun_prefix : forall k g q g1 K1, prun k g q g1 K1 ->
+  forall qf gf Kf, prun k g qf gf Kf -> j_body qf = SKIP ->
+  exists K2, prun q g1 qf gf K2 /\ Kf = K1 ++ K2.
+Proof.
+  intros k g q g1 K1 H. induction H as [k g | k g k1 g1' o k' g' K Ha H IH]; intros qf gf Kf Hf Hs.
+  - exists Kf. split; [exact Hf | reflexivity].
+  - inversion Hf as [k0 g0 | k0 g0 k2 g2 o2 k3 g3 K3 Ha2 Hf2]; subst.
+    + exfalso. exact (act_skip _ _ _ _ _ Hs Ha).
+    + destruct (act_det _ _ _ _ _ _ _ _ Ha Ha2) as [<- [<- <-]].
+      destruct (IH _ _ _ Hf2 Hs) as [K2 [R E]]. exists K2. split; [exact R | rewrite E, app_assoc; reflexivity].
+Qed.
+
+Lemma prun_cat : forall k g k1 g1 K1, prun k g k1 g1 K1 -> forall k2 g2 K2, prun k1 g1 k2 g2 K2 ->
+  prun k g k2 g2 (K1 ++ K2).
+Proof.
+  intros k g k1 g1 K1 H. induction H as [k g | k g k0 g0 o k' g' K Ha H IH]; intros k2 g2 K2 H2; [exact H2 |].
+  rewrite <- app_assoc. econstructor; [exact Ha | exact (IH _ _ _ H2)].
+Qed.
+
+(** Local steps of the code are local actions. *)
+Lemma multi_prun : forall c s c' s', ⟨ c , s ⟩ ↝* ⟨ c' , s' ⟩ ->
+  forall k g, j_body k = c -> merge (j_frame k) (j_lstate k) g = s ->
+  exists k', prun k g k' (merge (j_frame k) g s') [] /\ j_body k' = c' /\ j_frame k' = j_frame k /\
+    j_jid k' = j_jid k /\ merge (j_frame k') (j_lstate k') (merge (j_frame k) g s') = s'.
+Proof.
+  intros c s c' s' H. induction H as [c s | c s c1 s1 c2 s2 Hs H IH]; intros k g Hb Hm.
+  - exists k. rewrite <- Hm, merge_back. split; [constructor | auto].
+  - assert (A : act k g (setbl k c1 s1) (merge (j_frame k) g s1) []).
+    { constructor. rewrite Hb, Hm. exact Hs. }
+    destruct (IH (setbl k c1 s1) (merge (j_frame k) g s1) eq_refl ltac:(simpl; apply merge_self))
+      as [k' [R [Eb [Ef [Ej Em]]]]].
+    simpl in R, Ef, Ej, Em. rewrite merge_shadow in R, Em.
+    exists k'. split; [exact (PR_Step _ _ _ _ _ _ _ _ A R) | auto].
+Qed.
+
+(** A block run is a run of actions to the end. *)
+Lemma run_body_prun : forall c s s' K, run_body T c s s' K ->
+  forall k g, j_body k = c -> merge (j_frame k) (j_lstate k) g = s ->
+  exists kf, prun k g kf (merge (j_frame k) g s') K /\ j_body kf = SKIP.
+Proof.
+  intros c s s' K H. induction H as [c s s' R | c s b' s1 tid args rest t s2 K R Hh Ht H IH]; intros k g Hb Hm.
+  - destruct (multi_prun _ _ _ _ R k g Hb Hm) as [k' [P [Eb _]]]. exists k'. auto.
+  - destruct (multi_prun _ _ _ _ R k g Hb Hm) as [k' [P [Eb [Ef [Ej Em]]]]].
+    assert (A : act k' (merge (j_frame k) g s1) (after_fork k' rest) (merge (j_frame k) g s1)
+                  [mk_child 0%nat t args s1]).
+    { replace (mk_child 0%nat t args s1)
+        with (mk_child 0%nat t args (merge (j_frame k') (j_lstate k') (merge (j_frame k) g s1))) by (rewrite Em; reflexivity).
+      apply (A_Fork k' _ tid args rest t); [rewrite Eb; exact Hh | exact Ht]. }
+    destruct (IH (after_fork k' rest) (merge (j_frame k) g s1) eq_refl ltac:(simpl; exact Em))
+      as [kf [P2 Es]].
+    simpl in P2. rewrite Ef, merge_shadow in P2.
+    exists kf. split; [| exact Es].
+    change (mk_child 0%nat t args s1 :: K) with ([] ++ [mk_child 0%nat t args s1] ++ K).
+    exact (prun_cat _ _ _ _ _ P _ _ _ (PR_Step _ _ _ _ _ _ _ _ A P2)).
+Qed.
+
+Lemma runs_sp_prun : forall p g g' K, runs_sp T [p] g g' K ->
+  exists pf K0, prun p g pf g' K0 /\ j_body pf = SKIP /\ K = map (fun c => (j_jid p, c)) K0.
+Proof.
+  intros p g g' K H. inversion H as [| ? ? ? s' Kb ? K' Rb Rn]; subst. inversion Rn; subst.
+  destruct (run_body_prun _ _ _ _ Rb p g eq_refl eq_refl) as [pf [P Es]].
+  exists pf, Kb. rewrite app_nil_r. auto.
+Qed.
+
+Lemma peq_in_r : forall Q Q' y, Forall2 peq Q Q' -> In y Q' -> exists x, In x Q /\ peq x y.
+Proof.
+  intros Q Q' y H. induction H as [| x y' Q Q' Hp H IH]; intros Hy; [contradiction |].
+  destruct Hy as [<- | Hy]; [exists x; split; [left; reflexivity | exact Hp] |].
+  destruct (IH Hy) as [x' [Hx Hp']]. exists x'. split; [right; exact Hx | exact Hp'].
+Qed.
+
+Lemma peq_refl_list : forall Q, Forall2 peq Q Q.
+Proof. induction Q as [| x Q IH]; constructor; [split; [reflexivity | apply jeq_refl] | exact IH]. Qed.
+
+Lemma peq_trans_list : forall Q1 Q2 Q3, Forall2 peq Q1 Q2 -> Forall2 peq Q2 Q3 -> Forall2 peq Q1 Q3.
+Proof.
+  intros Q1 Q2 Q3 H. revert Q3. induction H as [| x y Q1 Q2 [E1 J1] H IH]; intros Q3 H2; inversion H2 as [| ? z ? Q3' [E2 J2] H2']; subst;
+    constructor; [split; [congruence | exact (jeq_trans _ _ _ J1 J2)] | exact (IH _ H2')].
+Qed.
+
+(** A run moves left past the runs of jobs disjoint from it. *)
+Lemma prun_past_list : forall x g2 x' g3 Kx, prun x g2 x' g3 Kx ->
+  forall x0 Q g1 KQ, pruns Q g1 g2 KQ -> incl (shfp x) (shfp x0) -> incl (shwr x) (shwr x0) ->
+  (forall p q, In (p, q) Q -> disjoint_fp x0 p) ->
+  exists x'' g1' Q', prun x g1 x'' g1' Kx /\ jeq x' x'' /\ pruns Q' g1' g3 KQ /\ Forall2 peq Q Q'.
+Proof.
+  intros x g2 x' g3 Kx H. induction H as [x g | x g x1 g21 o x' g3 K Ha H IH];
+    intros x0 Q g1 KQ HQ Hx Hxw HD.
+  - exists x, g1, Q. split; [constructor | split; [apply jeq_refl | split; [exact HQ | apply peq_refl_list]]].
+  - destruct (act_past_list _ _ _ _ HQ x0 x x1 g21 o Ha Hx Hxw HD) as [x1' [g1a [Q1 [A1 [E1 [R1 F1]]]]]].
+    destruct (act_fp _ _ _ _ _ Ha) as [Fx Fw].
+    destruct (IH x0 Q1 g1a KQ R1 (incl_tran Fx Hx) (incl_tran Fw Hxw)) as [x2 [g1b [Q2 [P2 [E2 [R2 F2]]]]]].
+    { intros p q Hi. destruct (peq_in_r _ _ _ F1 Hi) as [[p' q'] [Hi' [Ep _]]]. simpl in Ep. subst p'.
+      exact (HD p q' Hi'). }
+    destruct (prun_jeq _ _ _ _ _ P2 x1' E1) as [x3 [P3 E3]].
+    exists x3, g1b, Q2. split; [econstructor; [exact A1 | exact P3] |].
+    split; [exact (jeq_trans _ _ _ E2 E3) | split; [exact R2 | exact (peq_trans_list _ _ _ F1 F2)]].
+Qed.
+
+Lemma pruns_unch : forall Q a b K, pruns Q a b K ->
+  forall l, (forall r, In r Q -> ~ In (base l) (shwr (fst r))) -> b l = a l.
+Proof.
+  intros Q a b K H. induction H as [g | p q rest g g1 g2 K K' R H IH]; intros l Hl; [reflexivity |].
+  rewrite (IH l (fun r Hr => Hl r (or_intror Hr))).
+  exact (prun_unch _ _ _ _ _ R l (Hl (p, q) (or_introl eq_refl))).
+Qed.
+
+(** Completing the runs of a chain: the jobs run one at a time, each to
+    the end, end in the chain's state followed by what the jobs still do
+    from their current records, when each job's remaining run is disjoint
+    from the jobs after it. *)
+Lemma complete_chain_rm : forall Ch g0 a Kc, pruns Ch g0 a Kc ->
+  (forall p, In p (map fst Ch) -> forall g, exists g' K, runs_sp T [p] g g' K) ->
+  (forall Ch1 p q Ch2 p2 q2 Ch3, Ch = Ch1 ++ (p, q) :: Ch2 ++ (p2, q2) :: Ch3 -> disjoint_fp p2 q) ->
+  exists Rm cs Krm, pruns Rm a cs Krm /\ runs_seq (map fst Ch) g0 cs /\
+    forall r, In r Rm -> exists p, In (p, fst r) Ch.
+Proof.
+  intros Ch. induction Ch as [| [p q] Ch IH] using rev_ind; intros g0 a Kc HR Htot HD.
+  - inversion HR; subst. exists [], a, []. split; [constructor | split; [constructor | intros r []]].
+  - destruct (pruns_app_inv _ _ _ _ _ HR) as [a0 [K0 [K1 [R0 [R1 EK]]]]].
+    inversion R1 as [| p' q' rest g g1 g2 Kp Kn Rp Rn E1 E2 E3 E4]; subst.
+    inversion Rn; subst.
+    destruct (IH g0 a0 K0 R0) as [Rm0 [c0 [Krm0 [PRm0 [Rs0 Hrm0]]]]].
+    { intros p0 Hp0 g. apply Htot. rewrite map_app. apply in_or_app. left. exact Hp0. }
+    { intros Ch1 p1 q1 Ch2 p2 q2 Ch3 E. apply (HD Ch1 p1 q1 Ch2 p2 q2 (Ch3 ++ [(p, q)])).
+      rewrite E. repeat (rewrite <- app_assoc; simpl). reflexivity. }
+    destruct (Htot p ltac:(rewrite map_app; apply in_or_app; right; left; reflexivity) c0) as [cf [Kf Hf]].
+    destruct (runs_sp_prun _ _ _ _ Hf) as [pf [K0' [Pf [Spf _]]]].
+    destruct (prun_past_list _ _ _ _ _ Pf p Rm0 a0 Krm0 PRm0 (incl_refl _) (incl_refl _))
+      as [pf' [X [Rm0' [Pf' [Ej [PRm0' F0]]]]]].
+    { intros r1 r2 Hi. destruct (Hrm0 (r1, r2) Hi) as [pi Hpi]. simpl in Hpi.
+      apply in_split in Hpi as [Ch1 [Ch2 ECh]].
+      apply (HD Ch1 pi r1 Ch2 p q []). rewrite ECh. repeat (rewrite <- app_assoc; simpl). reflexivity. }
+    assert (Spf' : j_body pf' = SKIP) by (destruct Ej as [_ [_ [_ [Eb _]]]]; congruence).
+    destruct (prun_prefix _ _ _ _ _ Rp _ _ _ Pf' Spf') as [K2 [Rq _]].
+    exists ((q, pf') :: Rm0'), cf, (map (fun c => (j_jid q, c)) K2 ++ Krm0).
+    split; [econstructor; [exact Rq | exact PRm0'] |]. split.
+    + rewrite map_app. apply runs_seq_app. exists c0. split; [exact Rs0 | exact (runs_sp_seq _ _ _ _ _ Hf)].
+    + intros r [<- | Hr].
+      * exists p. apply in_or_app. right. left. reflexivity.
+      * destruct (peq_in_r _ _ _ F0 Hr) as [r0 [Hr0 [Er _]]]. destruct (Hrm0 r0 Hr0) as [p0 Hp0].
+        exists p0. rewrite <- Er. apply in_or_app. left. exact Hp0.
+Qed.
+
+Lemma complete_chain : forall Ch g0 a Kc, pruns Ch g0 a Kc ->
+  (forall p, In p (map fst Ch) -> forall g, exists g' K, runs_sp T [p] g g' K) ->
+  (forall Ch1 p q Ch2 p2 q2 Ch3, Ch = Ch1 ++ (p, q) :: Ch2 ++ (p2, q2) :: Ch3 -> disjoint_fp p2 q) ->
+  exists cs, runs_seq (map fst Ch) g0 cs /\
+    forall l, (forall p q, In (p, q) Ch -> ~ In (base l) (shwr q)) -> cs l = a l.
+Proof.
+  intros Ch g0 a Kc HR Htot HD.
+  destruct (complete_chain_rm Ch g0 a Kc HR Htot HD) as [Rm [cs [Krm [PRm [Rs Hrm]]]]].
+  exists cs. split; [exact Rs |]. intros l Hl. apply (pruns_unch _ _ _ _ PRm l).
+  intros r Hr. destruct (Hrm r Hr) as [p Hp]. exact (Hl p (fst r) Hp).
+Qed.
+
 End Act.
 
 (* ================================================================= *)
@@ -424,6 +601,54 @@ Proof.
   intros p q y Hr Hw [A1 A2]. split.
   - intros v Hv Hy. unfold shwr in Hv. apply outside_In in Hv as [Hv _]. exact (A2 v Hy (Hw v Hv)).
   - intros v Hv Hq. unfold shfp in Hq. apply outside_In in Hq as [Hq _]. exact (A1 v Hv (Hr v Hq)).
+Qed.
+
+Lemma disjoint_fp_sym : forall a b, disjoint_fp a b -> disjoint_fp b a.
+Proof. intros a b [D1 D2]. split; assumption. Qed.
+
+Lemma skip_disj : forall p q, j_body q = SKIP -> disjoint_fp p q.
+Proof.
+  intros p q Hs. split; intros v Hv H'.
+  - unfold shfp in H'. rewrite Hs in H'. apply outside_In in H' as [[] _].
+  - unfold shwr in Hv. rewrite Hs in Hv. apply outside_In in Hv as [[] _].
+Qed.
+
+(** (A1) for the conditions: the code [x] runs after its first newJob
+    writes no shared name that a condition of [y]'s task reads. *)
+Definition a1_cond (spec : sched_spec) (x y : job) : Prop :=
+  forall t φ, (sp_cond spec (j_tid y) t = Some φ \/ sp_cond spec t (j_tid y) = Some φ) ->
+  forall v, In v (cfp φ) -> ~ In v (after_wr (j_body x)).
+
+(** Its form on tasks: after its first newJob, task [w] writes no shared
+    name that a condition of a task it can spawn reads. *)
+Definition spawn_cond_ok (spec : sched_spec) (T : task_list) (w : task_id) : Prop :=
+  forall tw, find_task T w = Some tw -> forall u a, Footprint.reach T w u a ->
+  forall t φ, (sp_cond spec u t = Some φ \/ sp_cond spec t u = Some φ) ->
+  forall v, In v (cfp φ) -> ~ In v (after_wr (t_body tw)).
+
+Definition spawn_cond_ok_all (spec : sched_spec) (T : task_list) (w : task_id) : Prop :=
+  spawn_cond_ok spec T w /\ forall u a, Footprint.reach T w u a -> spawn_cond_ok spec T u.
+
+(** The re-check carries over to a state that agrees on what its
+    conditions read. *)
+Lemma still_ok_transfer : forall spec s s' p others jw ov,
+  still_ok spec s p others jw ov ->
+  (forall j2 φ, In j2 others -> In (j_jid j2) (ov (j_jid p)) -> sp_cond spec (j_tid p) (j_tid j2) = Some φ ->
+     eqon (cfp φ) s s') ->
+  (forall j1 j2 φ, in_closure ov jw others p j1 -> in_closure ov jw others p j2 ->
+     (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ) ->
+     eqon (cfp φ) s s') ->
+  still_ok spec s' p others jw ov.
+Proof.
+  intros spec s s' p others jw ov [Ok1 OkF] H1 H2. split.
+  - intros j2 Hj Ho. destruct (Ok1 j2 Hj Ho) as [φ [Hφ He]]. exists φ. split; [exact Hφ |].
+    rewrite <- (cond_eval_on φ s s' _ _ (H1 j2 φ Hj Ho Hφ)). exact He.
+  - destruct OkF as [Fx | [Ok2 Ok3]]; [left; exact Fx | right; split; [| exact Ok3]].
+    intros j1 j2 C1 C2 Hne. destruct (Ok2 j1 j2 C1 C2 Hne) as [Hi | [φ12 [φ21 [E12 [V12 [E21 V21]]]]]];
+      [left; exact Hi | right].
+    exists φ12, φ21.
+    rewrite <- (cond_eval_on φ12 s s' _ _ (H2 j1 j2 φ12 C1 C2 (or_introl E12))).
+    rewrite <- (cond_eval_on φ21 s s' _ _ (H2 j1 j2 φ21 C1 C2 (or_intror E21))). auto.
 Qed.
 
 Section Trace.
@@ -570,16 +795,47 @@ Proof.
   unfold ids_of in *. simpl. rewrite E, IH1, IH2. split; reflexivity.
 Qed.
 
-Lemma peq_in_r : forall Q Q' y, Forall2 peq Q Q' -> In y Q' -> exists x, In x Q /\ peq x y.
-Proof.
-  intros Q Q' y H. induction H as [| x y' Q Q' Hp H IH]; intros Hy; [contradiction |].
-  destruct Hy as [<- | Hy]; [exists x; split; [left; reflexivity | exact Hp] |].
-  destruct (IH Hy) as [x' [Hx Hp']]. exists x'. split; [right; exact Hx | exact Hp'].
-Qed.
+
 
 Lemma pruns_cons_inv : forall T p q rest g g2 K, pruns T ((p, q) :: rest) g g2 K ->
   exists g1 Kp KQ, prun T p g q g1 Kp /\ pruns T rest g1 g2 KQ /\ K = map (fun c => (j_jid p, c)) Kp ++ KQ.
 Proof. intros T p q rest g g2 K H. inversion H; subst. eauto 7. Qed.
+
+(** A chained job that has forked in [es1] has a run with children. *)
+Lemma chain_forked : forall T Ch g0 a Kc es1 Ch1 p q Ch2 c1, pruns T Ch g0 a Kc -> NoDup (ids_of Ch) ->
+  (forall r, recs r Kc = recs r (fork_pairs es1)) -> Ch = Ch1 ++ (p, q) :: Ch2 ->
+  In (EFork (j_jid p) c1) es1 -> exists ga gb Kp, prun T p ga q gb Kp /\ Kp <> [].
+Proof.
+  intros T Ch g0 a Kc es1 Ch1 p q Ch2 c1 HR Hnd Hrec ECh Hc1. subst Ch.
+  destruct (pruns_app_inv _ _ _ _ _ _ HR) as [ga [K1 [K2 [R1 [R2 EK]]]]].
+  destruct (pruns_cons_inv _ _ _ _ _ _ _ R2) as [gb [Kp [KQ [Rp [RQ EK2]]]]]. subst Kc K2.
+  exists ga, gb, Kp. split; [exact Rp |]. intros EKp. subst Kp.
+  rewrite ids_of_app in Hnd. simpl in Hnd. apply NoDup_remove_2 in Hnd.
+  assert (Hr0 : recs (j_jid p) (fork_pairs es1) <> []).
+  { clear -Hc1. induction es1 as [| e0 es1 IH]; [contradiction |].
+    destruct Hc1 as [-> | Hc1].
+    - unfold recs. simpl. rewrite Nat.eqb_refl. discriminate.
+    - destruct e0; simpl; try exact (IH Hc1).
+      unfold recs in *. simpl. destruct (Nat.eqb j (j_jid p)); [discriminate | exact (IH Hc1)]. }
+  apply Hr0. rewrite <- Hrec, !recs_app. simpl.
+  rewrite (recs_none _ K1), (recs_none _ KQ); [reflexivity | |].
+  - intros x Hx Ex. apply Hnd. apply in_or_app. right. rewrite <- Ex. exact (pruns_tags _ _ _ _ _ RQ x Hx).
+  - intros x Hx Ex. apply Hnd. apply in_or_app. left. rewrite <- Ex. exact (pruns_tags _ _ _ _ _ R1 x Hx).
+Qed.
+
+(** An ancestor of a job that exists at [c] forked before [c]. *)
+Lemma fork_early : forall es1 es2 c cfg' x y, trace spec c es2 cfg' -> ids_fresh c ->
+  (forall q c0, In c0 (forks_of (es1 ++ es2) q) -> (q < j_jid c0)%nat) ->
+  reach (forks_of (es1 ++ es2)) x y -> j_jid x <> j_jid y -> (j_jid y < c_next c)%nat ->
+  exists c1, In (EFork (j_jid x) c1) es1.
+Proof.
+  intros es1 es2 c cfg' x y Htr Hf Hup Hr Hne Hlt.
+  destruct (reach_child _ x y Hr) as [<- | [c1 [Hc1 Hr1]]]; [exfalso; exact (Hne eq_refl) |].
+  apply forks_of_iff in Hc1. apply in_app_or in Hc1 as [Hc1 | Hc1]; [exists c1; exact Hc1 | exfalso].
+  destruct (forks_bounds spec _ _ _ Htr Hf) as [Hb _].
+  destruct (Hb _ _ (forks_of_in _ _ _ Hc1)) as [_ [Hge _]].
+  destruct (reach_up _ Hup c1 y Hr1) as [<- | Hlt2]; lia.
+Qed.
 
 Lemma cur_jeq : forall cfg p q q', cur cfg p q -> jeq q q' -> cur cfg p q'.
 Proof.
@@ -590,18 +846,21 @@ Qed.
 
 (** At each recorded job's first action: the chain of the jobs recorded
     before it, ending in the state there; and the rest of the trace. *)
-Definition entries (T : task_list) (g0 : state) (esf : list event) (Ch0 : list job)
+Definition entries (cfgS : config) (T : task_list) (g0 : state) (esf : list event) (Ch0 : list job)
                    (B : list (job * config)) (cfg' : config) : Prop :=
   forall preB p c post, B = preB ++ (p, c) :: post ->
   exists Ch Kc es1 es2, pruns T Ch g0 (c_gstate c) Kc /\ map fst Ch = Ch0 ++ map fst preB /\
     (forall p' q', In (p', q') Ch -> cur c p' q') /\ esf = es1 ++ es2 /\ trace spec c es2 cfg' /\
-    first_act es2 = Some (j_jid p) /\ (forall a, In a (ids_of Ch) <-> acts a es1) /\ ids_fresh c.
+    first_act es2 = Some (j_jid p) /\ (forall a, In a (ids_of Ch) <-> acts a es1) /\ ids_fresh c /\
+    trace spec cfgS es1 c /\ (forall r, recs r Kc = recs r (fork_pairs es1)) /\
+    (forall a b, before_in (ids_of Ch) a b ->
+       exists pre1 e1 pre2, es1 = pre1 ++ e1 :: pre2 /\ actor e1 = Some a /\ ~ acts b pre1 /\ acts b pre2).
 
 (** The invariant along the trace, by induction on [blk_f]: [Ch] chains
     the runs so far of the jobs that have acted, in first-action order,
     and ends in the current shared state. *)
 Lemma inv_run : forall S cfg es cfg' B, blk_f spec S cfg es cfg' B ->
-  forall pre Ch g0 Kc, terminal cfg' -> ids_fresh cfg ->
+  forall cfgS pre Ch g0 Kc, trace spec cfgS pre cfg -> terminal cfg' -> ids_fresh cfg ->
   (forall a, In a S <-> In a (ids_of Ch)) -> NoDup (ids_of Ch) ->
   (forall a, In a S -> acts a pre) -> (forall a, acts a pre -> In a S) ->
   pruns (c_tasks cfg) Ch g0 (c_gstate cfg) Kc ->
@@ -615,12 +874,12 @@ Lemma inv_run : forall S cfg es cfg' B, blk_f spec S cfg es cfg' B ->
   (forall q c, In c (forks_of (pre ++ es) q) -> (q < j_jid c)%nat) ->
   (exists K, runs_sp (c_tasks cfg) (map fst Ch ++ map fst B) g0 (c_gstate cfg') K /\
     forall r, recs r K = recs r (fork_pairs (pre ++ es))) /\
-  entries (c_tasks cfg) g0 (pre ++ es) (map fst Ch) B cfg'.
+  entries cfgS (c_tasks cfg) g0 (pre ++ es) (map fst Ch) B cfg'.
 Proof.
   intros S cfg es cfg' B H.
   induction H as [S cfg | S cfg j e cfg2 es cfg' B Hstep Ha Hj HjS H IH
                  | S cfg e cfg2 es cfg' B Hstep He H IH];
-    intros pre Ch g0 Kc Hterm Hfresh HS Hnd Hacts Hacts2 HR Hrec Hcur Hord Hdis HFup.
+    intros cfgS pre Ch g0 Kc Htp Hterm Hfresh HS Hnd Hacts Hacts2 HR Hrec Hcur Hord Hdis HFup.
   - (* the end: every chained job has finished *)
     split; [| intros preB p c post E; destruct preB; discriminate E].
     exists Kc. rewrite app_nil_r, app_nil_r. split; [| exact Hrec].
@@ -638,8 +897,9 @@ Proof.
     assert (HR1 : pruns (c_tasks cfg) [(j, k')] (c_gstate cfg) (c_gstate cfg2)
                     (map (fun c => (j_jid j, c)) (o ++ []) ++ [])).
     { econstructor; [econstructor; [exact A | constructor] | constructor]. }
-    destruct (IH (pre ++ [e]) (Ch ++ [(j, k')]) g0 (Kc ++ (map (fun c => (j_jid j, c)) (o ++ []) ++ [])))
+    destruct (IH cfgS (pre ++ [e]) (Ch ++ [(j, k')]) g0 (Kc ++ (map (fun c => (j_jid j, c)) (o ++ []) ++ [])))
       as [[K [RK HK]] HE].
+    + exact (trace_cat spec _ _ _ _ _ Htp (TR_Step _ _ _ _ _ _ Hstep (TR_Refl _ _))).
     + exact Hterm.
     + exact (step_fresh _ _ _ _ Hstep Hfresh).
     + intros a. rewrite ids_of_app. simpl. rewrite in_app_iff. simpl.
@@ -676,7 +936,7 @@ Proof.
       * injection E as <- <- <-. exists Ch, Kc, pre, (e :: es).
         split; [exact HR | split; [rewrite app_nil_r; reflexivity | split; [exact Hcur |]]].
         split; [reflexivity | split; [econstructor; [exact Hstep | exact (blk_f_trace _ _ _ _ _ _ H)] |]].
-        split; [simpl; rewrite Ha; reflexivity | split; [| exact Hfresh]].
+        split; [simpl; rewrite Ha; reflexivity | split; [| split; [exact Hfresh | split; [exact Htp | split; [exact Hrec | exact Hord]]]]].
         intros a. split; [intros Ha'; apply Hacts; apply HS; exact Ha' | intros Ha'; apply HS; exact (Hacts2 a Ha')].
       * injection E as <- E. destruct (HE preB p c post E) as [Ch2 [Kc2 [es1 [es2 [R2 [F2 Rest]]]]]].
         exists Ch2, Kc2, es1, es2. split; [rewrite HT2 in R2; exact R2 |]. split.
@@ -773,8 +1033,9 @@ Proof.
         by (unfold Ch'; rewrite !ids_of_app; unfold ids_of at 2 4; simpl; fold (ids_of Q'); fold (ids_of Ch2); rewrite FQ2; reflexivity).
       assert (Efst : map fst Ch' = map fst (Ch1 ++ (p, q) :: Ch2))
         by (unfold Ch'; rewrite !map_app; simpl; rewrite FQ1; reflexivity).
-      destruct (IH (pre ++ [e]) Ch' g0 (K1 ++ (map (fun c => (j_jid p, c)) (Kp ++ o) ++ KQ)))
+      destruct (IH cfgS (pre ++ [e]) Ch' g0 (K1 ++ (map (fun c => (j_jid p, c)) (Kp ++ o) ++ KQ)))
         as [[K [RK HK]] HE].
+      * exact (trace_cat spec _ _ _ _ _ Htp (TR_Step _ _ _ _ _ _ Hstep (TR_Refl _ _))).
       * exact Hterm.
       * exact Hfresh2.
       * intros a'. rewrite Eids, <- ECh. exact (HS a').
@@ -812,7 +1073,8 @@ Proof.
         -- rewrite <- app_assoc in Rest. exact Rest.
     + (* not an action: the state, the records and the forks stay *)
       destruct (nonact_state spec cfg e cfg2 [] Hstep Ea) as [Eg Efp].
-      destruct (IH (pre ++ [e]) Ch g0 Kc) as [[K [RK HK]] HE].
+      destruct (IH cfgS (pre ++ [e]) Ch g0 Kc) as [[K [RK HK]] HE].
+      * exact (trace_cat spec _ _ _ _ _ Htp (TR_Step _ _ _ _ _ _ Hstep (TR_Refl _ _))).
       * exact Hterm.
       * exact Hfresh2.
       * exact HS.
@@ -845,11 +1107,11 @@ Theorem interleave_inv : forall spec cfg es cfg' B,
      disjoint_fp p p' \/ (reach (forks_of es) p p' /\ a1_pair p p')) ->
   (exists K, runs_sp (c_tasks cfg) (map fst B) (c_gstate cfg) (c_gstate cfg') K /\
      forall r, recs r K = recs r (fork_pairs es)) /\
-  entries spec (c_tasks cfg) (c_gstate cfg) es [] B cfg'.
+  entries spec cfg (c_tasks cfg) (c_gstate cfg) es [] B cfg'.
 Proof.
   intros spec cfg es cfg' B Hterm Hfresh HB Hdis.
   destruct (forks_bounds spec cfg es cfg' (blk_f_trace _ _ _ _ _ _ HB) Hfresh) as [Hb _].
-  exact (inv_run spec [] cfg es cfg' B HB [] [] (c_gstate cfg) [] Hterm Hfresh
+  exact (inv_run spec [] cfg es cfg' B HB cfg [] [] (c_gstate cfg) [] (TR_Refl _ _) Hterm Hfresh
            (fun a => iff_refl _) (NoDup_nil _) (fun a H => False_ind _ H)
            (fun a H => match H with ex_intro _ e (conj He _) => False_ind _ He end) (PS_Nil _ _)
            (fun r => eq_refl) (fun p q H => False_ind _ H)
@@ -915,14 +1177,18 @@ Qed.
 
 (** (S') A job that acts between two actions of another job is
     independent of it, and had overtaken no job at its first action. *)
-Definition interleave_ok (spec : sched_spec) (es : list event) (B : list (job * config)) : Prop :=
+Definition interleave_ok (spec : sched_spec) (es : list event) (B : list (job * config)) (U : list job) : Prop :=
   forall p c x, In (p, c) B -> In x (map fst B) -> starts_within es (j_jid x) (j_jid p) ->
-    (indep_s spec x p \/ reach (forks_of es) x p) /\ c_over c (j_jid p) = [].
+    (indep_s spec x p \/ reach (forks_of es) x p) /\
+    (c_over c (j_jid p) = [] \/
+     forall others y, incl others (all_jobs c) -> in_closure (c_over c) (c_waiting c) others p y ->
+       exists y0, In y0 U /\ j_jid y0 = j_jid y /\ j_tid y0 = j_tid y /\
+         (indep_s spec x y0 \/ (reach (forks_of es) x y0 /\ j_jid x <> j_jid y0))).
 
 (** Contiguous traces satisfy it: no job starts while another runs. *)
-Lemma contiguous_interleave_ok : forall spec es B, contiguous_f es -> interleave_ok spec es B.
+Lemma contiguous_interleave_ok : forall spec es B U, contiguous_f es -> interleave_ok spec es B U.
 Proof.
-  intros spec es B Hc p c x _ _ [Hne [pre [mid [post [e1 [e2 [E [E1 [E2 [_ [e [He Ee]]]]]]]]]]]].
+  intros spec es B U Hc p c x _ _ [Hne [pre [mid [post [e1 [e2 [E [E1 [E2 [_ [e [He Ee]]]]]]]]]]]].
   exfalso. apply Hne. symmetry. exact (Hc pre mid post (j_jid x) e1 e2 E E1 E2 e (j_jid p) He Ee).
 Qed.
 
@@ -938,6 +1204,7 @@ Hypothesis Hf0 : ids_fresh cfg0.
 Hypothesis Hall0 : all_jobs cfg0 = [j0].
 Hypothesis Hot : of_task (c_tasks cfg0) 0%nat j0.
 Hypothesis Hsp : spawn_ok_all (c_tasks cfg0) 0%nat.
+Hypothesis Hspc : spawn_cond_ok_all spec (c_tasks cfg0) 0%nat.
 
 Let T := c_tasks cfg0.
 Let U := trace_jobs cfg0 es0.
@@ -1090,6 +1357,36 @@ Proof.
   - exact (N2 v Hv (Aw v Hin)).
 Qed.
 
+Lemma U_cond : forall x, In x U -> spawn_cond_ok_all spec T (Wt x).
+Proof.
+  intros x Hx. destruct (Nat.eq_dec (j_jid x) (j_jid j0)) as [E | E].
+  - assert (x = j0) by (apply (nodup_jid_eq U); [exact nodup_U | exact Hx | exact j0_in_U | exact E]).
+    subst x. rewrite Wt_j0. exact Hspc.
+  - assert (Hfx : In x (forked es0)).
+    { unfold U, trace_jobs in Hx. rewrite Hall0 in Hx. destruct Hx as [<- | Hx]; [exfalso; exact (E eq_refl) | exact Hx]. }
+    assert (EW : Wt x = j_tid x) by (unfold Wt; apply Nat.eqb_neq in E; rewrite E; reflexivity).
+    rewrite EW.
+    assert (Hr0 : reach F j0 x).
+    { apply (trace_reach spec _ _ _ Htr0 F j0 (forks_of_in es0)); [| exact Hfx].
+      intros a Ha. unfold Linearization.jids in Ha. rewrite Hall0 in Ha. destruct Ha as [<- | []].
+      exists j0. split; [constructor | reflexivity]. }
+    destruct (anc_task j0 x Hr0 j0_in_U (fun H => E (eq_sym H))) as [a [t' [σ [Hr [Ht' Ex]]]]].
+    rewrite Wt_j0 in Hr. assert (Et : j_tid x = t_id t') by (rewrite Ex; reflexivity). rewrite Et.
+    destruct Hspc as [_ Hall]. split; [exact (Hall _ _ Hr) |].
+    intros u a' Hr'. apply (Hall u a'). exact (Footprint.R_tr _ _ _ _ _ _ Hr Hr').
+Qed.
+
+(** (A1) for the conditions, from [spawn_cond_ok_all]. *)
+Theorem anc_a1_cond : forall x y, In x U -> reach F x y -> j_jid x <> j_jid y -> a1_cond spec x y.
+Proof.
+  intros x y Hx Hr Hne t' φ Hφ v Hv Hin.
+  destruct (U_task x Hx) as [[tw [Htw [_ [Aw _]]]] _].
+  destruct (anc_task x y Hr Hx Hne) as [a [t [σ [Hrt [Ht Ey]]]]].
+  destruct (U_cond x Hx) as [Sc _].
+  assert (Ety : j_tid y = t_id t) by (rewrite Ey; reflexivity). rewrite Ety in Hφ.
+  exact (Sc tw Htw (t_id t) a Hrt t' φ Hφ v Hv (Aw v Hin)).
+Qed.
+
 End AncA1.
 
 Section ExecI.
@@ -1110,12 +1407,15 @@ Hypothesis Hstable : forall tx ta tb φax φbx φba,
 Theorem trace_pre_run_i : forall cfg es cfg' B j0,
   c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
   trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
-  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B -> waits_complete spec before B ->
+  blk_f spec [] cfg es cfg' B -> waits_complete spec before B ->
   let U := trace_jobs cfg es in
+  interleave_ok spec es B U ->
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
   (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b) ->
+  (forall a b c, In a U -> In b U -> In c U -> indep_s spec a b -> cond_disj spec a b c) ->
   (forall x y, In x U -> In y U -> reach (forks_of es) x y -> j_jid x <> j_jid y -> a1_pair x y) ->
+  (forall x y, In x U -> In y U -> reach (forks_of es) x y -> j_jid x <> j_jid y -> a1_cond spec x y) ->
   (forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b) ->
   (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
      (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
@@ -1123,7 +1423,7 @@ Theorem trace_pre_run_i : forall cfg es cfg' B j0,
   (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
   exists L, pre_run (c_tasks cfg) j0 (c_gstate cfg) (c_gstate cfg') L.
 Proof.
-  intros cfg es cfg' B j0 Hr Hw Ho Htr Hterm Hf HB Hil Hwc U Hncb Hfp Hanc Hcomm Hpres Htot Hpre.
+  intros cfg es cfg' B j0 Hr Hw Ho Htr Hterm Hf HB Hwc U Hil Hncb Hfp Hcdj Hanc HancC Hcomm Hpres Htot Hpre.
   set (T := c_tasks cfg).
   assert (Hall : all_jobs cfg = [j0]) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
   (* The recorded jobs, in first-action order (part 2). *)
@@ -1147,44 +1447,180 @@ Proof.
   assert (Hnf : forall p t φ, In p (map fst B) -> sp_cond spec (j_tid p) t = Some φ -> head_newjob (j_body p) = None).
   { intros p t φ Hp Ht. apply no_newjob_head.
     exact (ncb_no_newjob _ _ (Hncb p t φ (HU1 p Hp) (or_introl Ht))). }
+  assert (HFup : forall q c0, In c0 (forks_of es q) -> (q < j_jid c0)%nat)
+    by (intros q c0 Hc; exact (proj1 (proj1 (forks_bounds spec _ _ _ Htr Hf) q c0 Hc))).
   assert (Hfacts : facts before (indep_s spec) (cond_s spec) (map fst B) (c_gstate cfg)).
   { apply facts_build. intros preB p c post cs E Rs.
-    destruct (HE preB p c post E) as [Ch [Kc [es1 [es2 [RC [FC [Hcur [Ees [Htr2 [Hfa [Hac Hfc]]]]]]]]]]].
+    destruct (HE preB p c post E)
+      as [Ch [Kc [es1 [es2 [RC [FC [Hcur [Ees [Htr2 [Hfa [Hac [Hfc [Htr1 [Hrecs Hord]]]]]]]]]]]]]].
     simpl in FC.
     destruct (blk_f_suffix spec _ _ _ _ _ HB Hf (fun j Hj Hne => Hok j Hj Hne) preB p c post E)
-      as [_ [_ [_ [Hp _]]]].
+      as [_ [Hokc [[e0 [cfg2 [Hstep0 Ha0]]] [Hp [S' [es' Hsuf]]]]]].
+    assert (HpcB : In (p, c) B) by (rewrite E; apply in_or_app; right; left; reflexivity).
+    assert (HpU : In p U) by exact (HU1 p (in_map fst _ _ HpcB)).
+    assert (Hpc : In p (all_jobs c)) by (unfold all_jobs; apply in_or_app; left; exact Hp).
+    assert (Eids : ids_of Ch = map (fun x => j_jid (fst x)) preB).
+    { unfold ids_of. rewrite <- (map_map fst j_jid), FC, map_map. reflexivity. }
+    assert (HndCh : NoDup (ids_of Ch)).
+    { rewrite Eids. pose proof (blk_f_nodup spec _ _ _ _ _ HB) as Hnd. rewrite E, map_app in Hnd.
+      exact (NoDup_app_remove_r _ _ Hnd). }
     assert (HpC : ~ In (j_jid p) (ids_of Ch)).
     { pose proof (blk_f_nodup spec _ _ _ _ _ HB) as Hnd. rewrite E, map_app in Hnd. simpl in Hnd.
-      apply NoDup_remove_2 in Hnd. intros Hi. apply Hnd. apply in_or_app. left.
-      unfold ids_of in Hi. rewrite <- map_map, FC, map_map in Hi. exact Hi. }
-    destruct (existsb (fun a => has_act a es2) (ids_of Ch)) eqn:Ex.
-    - (* a job before p acts again later: it interleaves with p, so p has overtaken nothing *)
-      apply existsb_exists in Ex as [x [Hx Hxa]]. apply has_act_iff in Hxa.
-      assert (Hxp : x <> j_jid p) by (intros ->; exact (HpC Hx)).
-      destruct (first_act_split _ _ Hfa x Hxa Hxp) as [es2a [e [es2b [E2 [Ea [e2 [He2 Ex2]]]]]]].
-      destruct (proj1 (Hac x) Hx) as [e1 [He1 Ex1]].
+      apply NoDup_remove_2 in Hnd. intros Hi. apply Hnd. apply in_or_app. left. rewrite <- Eids. exact Hi. }
+    assert (HChB : forall p' q', In (p', q') Ch -> exists c', In (p', c') B).
+    { intros p' q' Hi. assert (Hm : In p' (map fst preB)) by (rewrite <- FC; exact (in_map fst _ _ Hi)).
+      apply in_map_iff in Hm as [[p0 c0] [Ep0 Hm]]. simpl in Ep0. subst p0.
+      exists c0. rewrite E. apply in_or_app. left. exact Hm. }
+    assert (HChU : forall p' q', In (p', q') Ch -> In p' U).
+    { intros p' q' Hi. destruct (HChB p' q' Hi) as [c' Hc']. exact (HU1 p' (in_map fst _ _ Hc')). }
+    (* a job before p that acts after p's first action: p starts while it runs *)
+    assert (Hsw : forall pi qi, In (pi, qi) Ch -> acts (j_jid pi) es2 -> starts_within es (j_jid pi) (j_jid p)).
+    { intros pi qi Hi Ha2.
+      assert (Hxp : j_jid pi <> j_jid p) by (intros E'; apply HpC; rewrite <- E'; exact (in_ids_of _ _ _ Hi)).
+      destruct (first_act_split _ _ Hfa _ Ha2 Hxp) as [es2a [e [es2b [E2 [Ea [e2 [He2 Ex2]]]]]]].
+      destruct (proj1 (Hac (j_jid pi)) (in_ids_of _ _ _ Hi)) as [e1 [He1 Ex1]].
       apply in_split in He1 as [es1a [es1b E1]]. apply in_split in He2 as [es2c [es2d E2']].
+      split; [exact Hxp |].
+      exists es1a, (es1b ++ es2a ++ e :: es2c), es2d, e1, e2.
+      split; [rewrite Ees, E1, E2, E2'; repeat (rewrite <- app_assoc; simpl); reflexivity |].
+      split; [exact Ex1 | split; [exact Ex2 | split]].
+      - intros Hpa. apply HpC. apply (Hac (j_jid p)). rewrite E1. apply acts_app_l. exact Hpa.
+      - exists e. split; [apply in_or_app; right; apply in_or_app; right; left; reflexivity | exact Ea]. }
+    (* a job before p that does not act again has finished *)
+    assert (Hdn : forall pi qi, In (pi, qi) Ch -> ~ acts (j_jid pi) es2 -> j_body qi = SKIP).
+    { intros pi qi Hi Hn. destruct (Hcur pi qi Hi) as [[k [Hk Ek]] | [Hs _]]; [| exact Hs].
+      destruct Ek as [Ej [_ [_ [Eb _]]]]. rewrite Eb.
+      apply (no_act_skip spec c es2 cfg' Htr2 Hterm k Hk). rewrite <- Ej, (ids_jid _ _ _ _ _ RC pi qi Hi). exact Hn. }
+    (* a job of the chain that has a descendant at p's first action has forked: what it still
+       writes is written after its first newJob *)
+    assert (Hafter : forall pi qi y v, In (pi, qi) Ch -> reach (forks_of es) pi y -> j_jid pi <> j_jid y ->
+              (j_jid y < c_next c)%nat -> In v (shwr qi) -> In v (after_wr (j_body pi))).
+    { intros pi qi y v Hi Hry Hne Hlt Hwv.
+      assert (HFup' : forall q c0, In c0 (forks_of (es1 ++ es2) q) -> (q < j_jid c0)%nat) by (rewrite <- Ees; exact HFup).
+      rewrite Ees in Hry.
+      destruct (fork_early spec es1 es2 c cfg' pi y Htr2 Hfc HFup' Hry Hne Hlt) as [c1 Hc1].
+      apply in_split in Hi as [Ch1 [Ch2 ECh]].
+      destruct (chain_forked _ _ _ _ _ _ Ch1 pi qi Ch2 c1 RC HndCh Hrecs ECh Hc1) as [ga [gb [Kp [Rp Hne']]]].
+      destruct (prun_after _ _ _ _ _ _ Rp Hne') as [_ Aw].
+      unfold shwr in Hwv. apply outside_In in Hwv as [Hwv _]. exact (Aw v Hwv). }
+    assert (Hcurlt : forall p' q', In (p', q') Ch -> (j_jid p' < c_next c)%nat).
+    { intros p' q' Hi. destruct (Hcur p' q' Hi) as [[k [Hk [Ej _]]] | [_ [_ Hlt]]]; [| exact Hlt].
+      rewrite <- (ids_jid _ _ _ _ _ RC p' q' Hi), Ej. exact (proj2 Hfc k Hk). }
+    destruct (existsb (fun a => has_act a es2) (ids_of Ch)) eqn:Ex.
+    - (* a job before p acts again later: p starts while it runs *)
+      apply existsb_exists in Ex as [x [Hx Hxa]]. apply has_act_iff in Hxa.
       unfold ids_of in Hx. apply in_map_iff in Hx as [[px qx] [Epx Hpx]]. simpl in Epx. subst x.
-      assert (HpxB : In px (map fst B)).
-      { rewrite E, map_app. apply in_or_app. left. rewrite <- FC. exact (in_map fst _ _ Hpx). }
-      assert (Hin : starts_within es (j_jid px) (j_jid p)).
-      { split; [exact Hxp |].
-        exists es1a, (es1b ++ es2a ++ e :: es2c), es2d, e1, e2.
-        split; [rewrite Ees, E1, E2, E2'; repeat (rewrite <- app_assoc; simpl); reflexivity |].
-        split; [exact Ex1 | split; [exact Ex2 | split]].
-        - intros Hpa. apply HpC. apply (Hac (j_jid p)). rewrite E1. apply acts_app_l. exact Hpa.
-        - exists e. split; [apply in_or_app; right; apply in_or_app; right; left; reflexivity | exact Ea]. }
-      assert (HpcB : In (p, c) B) by (rewrite E; apply in_or_app; right; left; reflexivity).
-      destruct (Hil p c px HpcB HpxB Hin) as [_ Hov].
-      exact (facts_free spec before p c post (Hwc preB p c post E) Hp Hfc Hov cs).
+      destruct (HChB px qx Hpx) as [cx Hpxc].
+      destruct (Hil p c px HpcB (in_map fst _ _ Hpxc) (Hsw px qx Hpx Hxa)) as [_ [Hov | _]];
+        [exact (facts_free spec before p c post (Hwc preB p c post E) Hp Hfc Hov cs) |].
+      destruct (c_over c (j_jid p)) as [| o os] eqn:Eov;
+        [exact (facts_free spec before p c post (Hwc preB p c post E) Hp Hfc Eov cs) |].
+      (* p has overtaken jobs, so its first action is a local step *)
+      destruct e0 as [a0 | a0 | a0 | a0 b0 | a0 | a0 ch0]; simpl in Ha0; try discriminate; injection Ha0 as Ha0; subst a0.
+      2: { exfalso.
+           destruct (Hokc p Hpc ltac:(rewrite Eov; discriminate)) as [t [φ Hφ]].
+           pose proof (Hnf p t φ (in_map fst _ _ HpcB) Hφ) as Hn.
+           destruct (step_fork _ _ _ _ _ Hstep0) as [k [rest [tid [args [body [tk [P1 [_ [Ek [Hh _]]]]]]]]]].
+           assert (k = p).
+           { apply (nodup_jid_eq (all_jobs c)); [exact (proj1 Hfc) | | exact Hpc | exact Ek].
+             apply (Permutation_in _ (Permutation_sym P1)). left. reflexivity. }
+           subst k. rewrite Hn in Hh. discriminate. }
+      destruct (local_still_ok spec _ _ _ Hstep0 Hp Hfc) as [jr1 [jr2 [Erun Okc]]].
+      assert (Hoth : incl (jr1 ++ jr2 ++ map fst (c_waiting c)) (all_jobs c)).
+      { intros y Hy. unfold all_jobs. rewrite Erun. repeat rewrite in_app_iff in *. simpl. tauto. }
+      assert (HtrU : forall z, In z (all_jobs c) -> exists z0, In z0 U /\ j_tid z0 = j_tid z).
+      { intros z Hz. destruct (track spec _ _ _ Htr1 z Hz) as [z0 [Hz0 [_ [Et _]]]].
+        exists z0. split; [| exact Et]. unfold U, trace_jobs. rewrite Ees, forked_app_eq.
+        unfold trace_jobs in Hz0. repeat rewrite in_app_iff in *. tauto. }
+      (* every job before p stays clear of what p's re-check reads *)
+      assert (Hclear : forall pi qi, In (pi, qi) Ch -> forall φ,
+                ((exists j2, In j2 (jr1 ++ jr2 ++ map fst (c_waiting c)) /\ In (j_jid j2) (c_over c (j_jid p)) /\
+                   sp_cond spec (j_tid p) (j_tid j2) = Some φ) \/
+                 (exists j1 j2, in_closure (c_over c) (c_waiting c) (jr1 ++ jr2 ++ map fst (c_waiting c)) p j1 /\
+                   in_closure (c_over c) (c_waiting c) (jr1 ++ jr2 ++ map fst (c_waiting c)) p j2 /\
+                   (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ))) ->
+                forall v, In v (cfp φ) -> ~ In v (shwr qi)).
+      { intros pi qi Hi φ Hφ v Hv Hwv.
+        destruct (has_act (j_jid pi) es2) eqn:Ea2.
+        2: { assert (Hn : ~ acts (j_jid pi) es2) by (intros H'; apply has_act_iff in H'; rewrite H' in Ea2; discriminate).
+             unfold shwr in Hwv. rewrite (Hdn pi qi Hi Hn) in Hwv. apply outside_In in Hwv as [[] _]. }
+        apply has_act_iff in Ea2.
+        destruct (HChB pi qi Hi) as [ci Hpic].
+        assert (HpiU : In pi U) by exact (HChU pi qi Hi).
+        destruct (Hil p c pi HpcB (in_map fst _ _ Hpic) (Hsw pi qi Hi Ea2)) as [Hrel [Hov' | HCl]];
+          [rewrite Eov in Hov'; discriminate |].
+        destruct (pruns_in _ _ _ _ _ RC pi qi Hi) as [ga [gb [Kp Rp]]].
+        destruct (prun_shape _ _ _ _ _ _ Rp) as [_ [_ [_ [_ Fw]]]].
+        destruct Hφ as [[j2 [Hj2 [Hov2 Hφ]]] | [j1 [j2 [C1 [C2 Hφ]]]]].
+        + (* a condition of p with a job it overtook *)
+          destruct (HtrU j2 (Hoth j2 Hj2)) as [j2' [Hj2U Et2]].
+          destruct Hrel as [Hi' | Hrp].
+          * assert (Hφ' : sp_cond spec (j_tid p) (j_tid j2') = Some φ) by (rewrite Et2; exact Hφ).
+            exact (Hcdj pi p j2' HpiU HpU Hj2U Hi' φ (or_introl Hφ') v (Fw v Hwv) Hv).
+          * assert (Hne : j_jid pi <> j_jid p) by (intros E'; apply HpC; rewrite <- E'; exact (in_ids_of _ _ _ Hi)).
+            apply (HancC pi p HpiU HpU Hrp Hne (j_tid j2) φ (or_introl Hφ) v Hv).
+            exact (Hafter pi qi p v Hi Hrp Hne (proj2 Hfc p Hpc) Hwv).
+        + (* a condition between two jobs of p's closure *)
+          destruct (HCl _ j1 Hoth C1) as [y0 [Hy0 [Ej1 [Et1 Hrel1]]]].
+          assert (Hj2c : In j2 (all_jobs c)) by (apply Hoth; destruct C2; assumption).
+          assert (Hj1c : In j1 (all_jobs c)) by (apply Hoth; destruct C1; assumption).
+          destruct (HtrU j2 Hj2c) as [j2' [Hj2U Et2]].
+          rewrite <- Et1, <- Et2 in Hφ.
+          destruct Hrel1 as [Hi1 | [Hr1 Hne1]].
+          * exact (Hcdj pi y0 j2' HpiU Hy0 Hj2U Hi1 φ Hφ v (Fw v Hwv) Hv).
+          * rewrite Et2 in Hφ. apply (HancC pi y0 HpiU Hy0 Hr1 Hne1 (j_tid j2) φ Hφ v Hv).
+            apply (Hafter pi qi y0 v Hi Hr1 Hne1); [rewrite Ej1; exact (proj2 Hfc j1 Hj1c) | exact Hwv]. }
+      (* the state after the jobs before p, run one at a time, differs from the state at p's
+         first action only where those jobs still write *)
+      destruct (complete_chain T Ch _ _ Kc RC) as [cs' [Rs' Hag]].
+      { intros p0 Hp0 g. rewrite FC in Hp0. apply Htot. apply HU1. rewrite E, map_app. apply in_or_app. left. exact Hp0. }
+      { intros Ch1 pi qi Ch2 pj qj Ch3 ECh.
+        assert (Hi : In (pi, qi) Ch) by (rewrite ECh; apply in_or_app; right; left; reflexivity).
+        assert (Hj : In (pj, qj) Ch) by (rewrite ECh; apply in_or_app; right; right; apply in_or_app; right; left; reflexivity).
+        destruct (has_act (j_jid pi) es2) eqn:Ea2.
+        2: { apply skip_disj. apply (Hdn pi qi Hi). intros H'. apply has_act_iff in H'. rewrite H' in Ea2. discriminate. }
+        apply has_act_iff in Ea2.
+        assert (Hne : j_jid pi <> j_jid pj).
+        { intros E'. rewrite ECh, ids_of_app in HndCh. simpl in HndCh. apply NoDup_remove_2 in HndCh.
+          apply HndCh. apply in_or_app. right. rewrite ids_of_app, E'. apply in_or_app. right. left. reflexivity. }
+        destruct (Hord (j_jid pi) (j_jid pj)) as [pre1 [e1 [pre2 [E1 [Ea1 [Hn1 Hp2]]]]]].
+        { exists (ids_of Ch1), (ids_of (Ch2 ++ (pj, qj) :: Ch3)).
+          split; [rewrite ECh, ids_of_app; reflexivity |].
+          rewrite ids_of_app. apply in_or_app. right. left. reflexivity. }
+        destruct Ea2 as [e2 [He2 Ee2]]. apply in_split in He2 as [es2a [es2b E2]].
+        assert (Hswj : starts_within es (j_jid pi) (j_jid pj)).
+        { split; [exact Hne |]. exists pre1, (pre2 ++ es2a), es2b, e1, e2.
+          split; [rewrite Ees, E1, E2; repeat (rewrite <- app_assoc; simpl); reflexivity |].
+          split; [exact Ea1 | split; [exact Ee2 | split; [exact Hn1 | apply acts_app_l; exact Hp2]]]. }
+        destruct (HChB pj qj Hj) as [cj Hpjc]. destruct (HChB pi qi Hi) as [ci Hpic].
+        destruct (pruns_in _ _ _ _ _ RC pi qi Hi) as [ga [gb [Kp Rp]]].
+        destruct (prun_shape _ _ _ _ _ _ Rp) as [_ [_ [_ [Ff Fw]]]].
+        apply disjoint_fp_sym.
+        destruct (proj1 (Hil pj cj pi Hpjc (in_map fst _ _ Hpic) Hswj)) as [Hi' | Hrp].
+        - exact (disj_sub pi qi pj Ff Fw (Hfp pi pj (HChU pi qi Hi) (HChU pj qj Hj) Hi')).
+        - assert (Hlt : (j_jid pj < c_next c)%nat) by exact (Hcurlt pj qj Hj).
+          assert (HFup' : forall q c0, In c0 (forks_of (es1 ++ es2) q) -> (q < j_jid c0)%nat) by (rewrite <- Ees; exact HFup).
+          assert (Hr' : reach (forks_of (es1 ++ es2)) pi pj) by (rewrite <- Ees; exact Hrp).
+          destruct (fork_early spec es1 es2 c cfg' pi pj Htr2 Hfc HFup' Hr' Hne Hlt) as [c1 Hc1].
+          destruct (chain_forked _ _ _ _ _ _ Ch1 pi qi (Ch2 ++ (pj, qj) :: Ch3) c1 RC HndCh Hrecs ECh Hc1)
+            as [ga' [gb' [Kp' [Rp' HKp]]]].
+          destruct (prun_after _ _ _ _ _ _ Rp' HKp) as [Ar Aw].
+          exact (a1_disj pi qi pj Ar Aw (Hanc pi pj (HChU pi qi Hi) (HChU pj qj Hj) Hrp Hne)). }
+      rewrite FC in Rs'. rewrite (runs_seq_det _ _ _ _ Rs Rs').
+      pose proof (blk_f_nodup spec _ _ _ _ _ Hsuf) as Hnd'. simpl in Hnd'. apply NoDup_cons_iff in Hnd' as [Hpn Hnd'].
+      apply (facts_core_s spec before before_jid dep_same cs' p c post jr1 jr2 Hfc Hp Erun); [| exact Hnd' | exact Hpn | | exact (Hwc preB p c post E)].
+      + apply (still_ok_transfer spec (c_gstate c) cs' p _ _ _ Okc).
+        * intros j2 φ Hj2 Hov2 Hφ l Hl. symmetry. apply Hag. intros pi qi Hi Hwv.
+          exact (Hclear pi qi Hi φ (or_introl (ex_intro _ j2 (conj Hj2 (conj Hov2 Hφ)))) (base l) Hl Hwv).
+        * intros j1 j2 φ C1 C2 Hφ l Hl. symmetry. apply Hag. intros pi qi Hi Hwv.
+          exact (Hclear pi qi Hi φ (or_intror (ex_intro _ j1 (ex_intro _ j2 (conj C1 (conj C2 Hφ))))) (base l) Hl Hwv).
+      + intros y c' y0 Hy Hy0 Ey.
+        rewrite (blk_f_views spec _ _ _ _ _ Hsuf Hfc y c' (or_intror Hy) y0 Hy0 Ey). apply same_refl.
     - (* every job before p is done: the state at p's first action is that of the jobs before it *)
       assert (Hdone : forall p' q', In (p', q') Ch -> j_body q' = SKIP).
-      { intros p' q' Hi. destruct (Hcur p' q' Hi) as [[k [Hk Ek]] | [Hs _]]; [| exact Hs].
-        destruct Ek as [Ej [_ [_ [Eb _]]]]. rewrite Eb.
-        apply (no_act_skip spec c es2 cfg' Htr2 Hterm k Hk). intros Ha.
+      { intros p' q' Hi. apply (Hdn p' q' Hi). intros Ha.
         assert (Hn : existsb (fun a => has_act a es2) (ids_of Ch) = true).
-        { apply existsb_exists. exists (j_jid p'). split; [exact (in_ids_of _ _ _ Hi) |].
-          apply has_act_iff. rewrite <- (ids_jid _ _ _ _ _ RC p' q' Hi), Ej. exact Ha. }
+        { apply existsb_exists. exists (j_jid p'). split; [exact (in_ids_of _ _ _ Hi) | apply has_act_iff; exact Ha]. }
         rewrite Hn in Ex. discriminate. }
       pose proof (runs_sp_seq _ _ _ _ _ (pruns_done _ _ _ _ _ RC Hdone)) as Rc. rewrite FC in Rc.
       rewrite (runs_seq_det _ _ _ _ Rs Rc).
@@ -1263,12 +1699,15 @@ Qed.
 Theorem exec_dfs_sp_i : forall cfg es cfg' B j0 gs kids,
   c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
   trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
-  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B -> waits_complete spec before B ->
+  blk_f spec [] cfg es cfg' B -> waits_complete spec before B ->
   let U := trace_jobs cfg es in
+  interleave_ok spec es B U ->
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
   (forall a b, In a U -> In b U -> indep_s spec a b -> disjoint_fp a b) ->
+  (forall a b c, In a U -> In b U -> In c U -> indep_s spec a b -> cond_disj spec a b c) ->
   (forall x y, In x U -> In y U -> reach (forks_of es) x y -> j_jid x <> j_jid y -> a1_pair x y) ->
+  (forall x y, In x U -> In y U -> reach (forks_of es) x y -> j_jid x <> j_jid y -> a1_cond spec x y) ->
   (forall a b, In a U -> In b U -> indep_s spec a b -> comm_sp (c_tasks cfg) a b) ->
   (forall x a c s s', In x U -> In a U -> In c U -> indep_s spec x a -> runs_seq [x] s s' ->
      (cond_s spec a c s -> cond_s spec a c s') /\ (cond_s spec c a s -> cond_s spec c a s')) ->
@@ -1278,9 +1717,9 @@ Theorem exec_dfs_sp_i : forall cfg es cfg' B j0 gs kids,
   dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
   c_gstate cfg' = gs.
 Proof.
-  intros cfg es cfg' B j0 gs kids Hr Hw Ho Htr Hterm Hf HB Hil Hwc U Hncb Hfp Hanc Hcomm Hpres Htot Hpre
+  intros cfg es cfg' B j0 gs kids Hr Hw Ho Htr Hterm Hf HB Hwc U Hil Hncb Hfp Hcdj Hanc HancC Hcomm Hpres Htot Hpre
     w Hot Hsp Hdff.
-  destruct (trace_pre_run_i cfg es cfg' B j0 Hr Hw Ho Htr Hterm Hf HB Hil Hwc Hncb Hfp Hanc Hcomm Hpres Htot Hpre)
+  destruct (trace_pre_run_i cfg es cfg' B j0 Hr Hw Ho Htr Hterm Hf HB Hwc Hil Hncb Hfp Hcdj Hanc HancC Hcomm Hpres Htot Hpre)
     as [L R1].
   pose proof (dfs_pre_run _ _ _ _ _ Hdff w Hot Hsp) as R2.
   exact (proj1 (pre_run_unique _ _ _ _ _ _ _ R1 R2)).
