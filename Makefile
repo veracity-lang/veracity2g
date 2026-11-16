@@ -54,7 +54,7 @@ WaitsComplete.vo: WaitsComplete.v Language.vo Commutativity.vo Jobs.vo Lineariza
 Spawners.vo: Spawners.v Language.vo Commutativity.vo Jobs.vo Linearization.vo ProgramOrder.vo Spawns.vo SpawnOrder.vo SpawnExec.vo WaitsComplete.vo
 	$(COQC) $<
 
-Interleave.vo: Interleave.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo ProgramOrder.vo Sequential.vo Inline.vo Footprint.vo Spawns.vo SpawnOrder.vo SpawnExec.vo
+Interleave.vo: Interleave.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo ProgramOrder.vo Sequential.vo Inline.vo Footprint.vo Spawns.vo SpawnOrder.vo SpawnExec.vo WaitsComplete.vo Spawners.vo
 	$(COQC) $<
 
 Correctness.vo: Correctness.v Language.vo Commutativity.vo Examples.vo Jobs.vo Linearization.vo Stability.vo ProgramOrder.vo JobGen.vo Sequential.vo Inline.vo Footprint.vo Spawns.vo SpawnOrder.vo SpawnExec.vo WaitsComplete.vo Spawners.vo Interleave.vo

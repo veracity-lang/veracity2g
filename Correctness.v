@@ -20,7 +20,8 @@
       under the assumptions listed at [main_theorem].
 
     Interleave.v weakens serializability to [interleave_ok], which allows
-    independent jobs to interleave ([main_theorem_interleave]).
+    independent jobs, and a spawning job and its descendants, to
+    interleave ([main_theorem_interleave]).
 
     This file states the whole as [main_theorem], Part C up to program
     order as [program_order_main], Part B as [serializable], and
@@ -395,10 +396,10 @@ Proof.
   exact (created_in_order spec cfg cfg' es j0 L Htr Hfresh Hall HL rk Hspw a k tk Ha Hk Hpo Htk Hu Hl).
 Qed.
 
-(** [main_theorem] with (S) weakened ([interleave_ok], Interleave.v):
-    the actions of two jobs may interleave when the one that acts in
-    between is independent of the other and had overtaken no job at its
-    first action. *)
+(** [main_theorem] with (S) weakened ([interleave_ok], Interleave.v): a
+    job may start while another runs when the two are independent or the
+    other is its ancestor, and it had overtaken no job when it started.
+    For an ancestor, (A1) ([spawn_ok_all]) keeps the two apart. *)
 Theorem main_theorem_i :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
@@ -441,6 +442,8 @@ Proof.
   (* the execution ends where the sequential run does *)
   rewrite (exec_dfs_sp_i spec before Hbj Hds Hirr G nb Hvalid Hstable cfg es cfg' B j0 gs kids
              Hr Hw Ho Htr Hterm Hfresh HB Hil Hwc Hncb (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi))
+             (fun x y Hx _ Hry Hne => anc_a1 spec cfg cfg' es j0 Htr Hfresh
+                (ltac:(unfold all_jobs; rewrite Hr, Hw; reflexivity)) Hot Hsp x y Hx Hry Hne)
              (fp_comm_trace spec cfg es cfg' Htr Hfresh (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi)))
              (fp_cond_trace spec U Hcomm) Htot Hpre 0%nat Hot Hsp Hdff).
   (* (A1) from the syntactic condition; the sequential run is the original program *)
@@ -714,20 +717,22 @@ Qed.
                      the children of the earlier ones are created first
                      ([ord_of_cr], [cr_chain]).  [main_theorem_spawners]
                      replaces (H2) by [spawners_ok].
-    Interleave.v     (S) weakened to [interleave_ok]: a job that acts
-                     between two actions of another is independent of it
-                     and had overtaken no job at its first action.  Running
-                     the jobs one at a time in first-action order still
-                     ends in the final state ([interleave_run]): each
-                     action moves left past the runs of the jobs that
-                     started after its job, which interleave with it and
-                     so have disjoint footprints.  The re-check facts
-                     carry over: a job that nothing straddles sees the
-                     state of the jobs before it, and one that something
-                     straddles has overtaken nothing, so its facts do not
-                     depend on the state.  [main_theorem_interleave] is
-                     [main_theorem_spawners] under [interleave_ok].
-                     Contiguous traces satisfy it
+    Interleave.v     (S) weakened to [interleave_ok]: a job may start
+                     while another runs when the two are independent or
+                     the other is its ancestor, provided it had overtaken
+                     no job when it started.  Running the jobs one at a
+                     time in first-action order still ends in the final
+                     state ([interleave_inv]): each action moves left past
+                     the runs of the jobs that started after its job,
+                     which are disjoint from it, or are its descendants,
+                     which (A1) keeps apart from the code it runs after
+                     forking ([anc_a1], from [spawn_ok_all]).  The
+                     re-check facts carry over: a job that nothing
+                     straddles sees the state of the jobs before it, and
+                     one that something straddles has overtaken nothing,
+                     so its facts do not depend on the state.
+                     [main_theorem_interleave] is [main_theorem_spawners]
+                     under [interleave_ok]; contiguous traces satisfy it
                      ([contiguous_interleave_ok]).
 
     (D+) is not assumed, nor is it that independent jobs do not change
