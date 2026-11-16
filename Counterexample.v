@@ -62,6 +62,7 @@ Lemma local_run : forall spec c st c' st',
   forall jr1 j jr2 jw g T n ov,
   j_body j = c -> merge (j_frame j) (j_lstate j) g = st ->
   still_ok spec g j (jr1 ++ jr2 ++ map fst jw) jw ov ->
+  quiet spec j (jr1 ++ jr2) (jr1 ++ jr2 ++ map fst jw) jw ov ->
   exists m l',
     trace spec
       {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
@@ -73,7 +74,7 @@ Lemma local_run : forall spec c st c' st',
          c_tasks := T; c_next := n; c_over := upd_over ov (j_jid j) [] |}.
 Proof.
   intros spec c st c' st' H. induction H as [c st | c1 s1 c2 s2 c3 s3 Hs Hm IH];
-    intros Hc Hne jr1 j jr2 jw g T n ov Hb Hst Hok.
+    intros Hc Hne jr1 j jr2 jw g T n ov Hb Hst Hok Hq.
   - subst. contradiction.
   - set (j1 := {| j_jid := j_jid j; j_tid := j_tid j; j_frame := j_frame j;
                   j_lstate := s2; j_body := c2 |}).
@@ -83,7 +84,7 @@ Proof.
       (ELocal (j_jid j))
       {| c_running := jr1 ++ j1 :: jr2; c_waiting := jw; c_gstate := merge (j_frame j) g s2;
          c_tasks := T; c_next := n; c_over := upd_over ov (j_jid j) [] |}).
-    { apply SC_Local; [exact Hok |]. rewrite Hb, Hst. exact Hs. }
+    { apply SC_Local; [exact Hok | rewrite Hb, Hst; exact Hs | exact Hq]. }
     assert (Hd : c2 = SKIP \/ c2 <> SKIP) by (destruct c2; [left; reflexivity | right; discriminate ..]).
     destruct Hd as [-> | Hd].
     + subst c3. apply skip_multi_refl in Hm. subst s3.
@@ -92,6 +93,7 @@ Proof.
                    (upd_over ov (j_jid j) []) eq_refl) as [m [l' Htr]].
       * simpl. apply merge_self.
       * apply still_ok_nil. simpl. unfold upd_over. rewrite Nat.eqb_refl. reflexivity.
+      * apply quiet_nil. simpl. unfold upd_over. rewrite Nat.eqb_refl. reflexivity.
       * exists (S m), l'. simpl. econstructor; [exact Step |].
         simpl in Htr. rewrite merge_shadow, upd_over_idem in Htr. exact Htr.
 Qed.
@@ -254,7 +256,7 @@ Proof.
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_g) _ eq_refl) eq_refl
               ltac:(discriminate)
               [] job_g [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
-              s0 [] 3 ov2 eq_refl eq_refl) as [m1 [l1 Tg]].
+              s0 [] 3 ov2 eq_refl eq_refl) as [m1 [l1 Tg]]; [| intros x [] |].
   { split; [| right; split].
     - intros j2 Hj2 _. exists φ_cx. simpl in Hj2.
       destruct Hj2 as [<- | [<- | []]]; (split; [reflexivity | vm_compute; reflexivity]).
@@ -266,12 +268,12 @@ Proof.
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_f) _ eq_refl) eq_refl
               ltac:(discriminate)
               [] (job_f 0) [] [(job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
-              g1 [] 3 ov3 eq_refl eq_refl) as [m2 [l2 Tf1]]; [vacuous |].
+              g1 [] 3 ov3 eq_refl eq_refl) as [m2 [l2 Tf1]]; [vacuous | intros x [] |].
   set (g2 := merge (frame cx_f) g1 sf1) in Tf1.
   set (sf2 := exec (ncb_cmd cx_f) (merge (frame cx_f) ("k" !-> 3%Z ; empty_state) g2)).
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_f) _ eq_refl) eq_refl
               ltac:(discriminate)
-              [] (job_f 1) [] [] g2 [] 3 ov5 eq_refl eq_refl) as [m3 [l3 Tf2]]; [vacuous |].
+              [] (job_f 1) [] [] g2 [] 3 ov5 eq_refl eq_refl) as [m3 [l3 Tf2]]; [vacuous | intros x [] |].
   set (g3 := merge (frame cx_f) g2 sf2) in Tf2.
   set (es := [EDepElim 2 0; EDepElim 2 1; EFinish 2] ++ repeat (ELocal 2) m1 ++
              [ETerm 2; EFinish 0] ++ repeat (ELocal 0) m2 ++

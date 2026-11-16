@@ -404,7 +404,7 @@ Definition INV (S : list job_id) (c : config) (es : list event) : Prop :=
 (** What else holds along the way. *)
 Definition SIDE (S : list job_id) (c : config) (es : list event) : Prop :=
   ids_fresh c /\ c_tasks c = c_tasks cfg0 /\
-  (exists pre, es0 = pre ++ es) /\
+  (exists pre, es0 = pre ++ es /\ forall q, acts q pre -> In q S) /\
   (forall y, In y (all_jobs c) -> ~ In (j_jid y) S -> In y (trace_jobs cfg0 es0)) /\
   (forall q k, In (EFork q k) es0 -> In q S \/ In (EFork q k) es) /\
   (forall y, In y (all_jobs c) -> exists y0, In y0 (trace_jobs cfg0 es0) /\ j_jid y0 = j_jid y /\ j_tid y0 = j_tid y).
@@ -419,10 +419,13 @@ Lemma side_step : forall S S' c e c2 es, SIDE S c (e :: es) ->
   config_step spec c e c2 -> (forall q, actor e = Some q -> In q S') -> incl S S' ->
   SIDE S' c2 es.
 Proof.
-  intros S S' c e c2 es [Hf [HT [[pre Epre] [Hu [Hk Htd]]]]] Hs Ha Hi.
+  intros S S' c e c2 es [Hf [HT [[pre [Epre Hpa]] [Hu [Hk Htd]]]]] Hs Ha Hi.
   split; [exact (step_fresh _ _ _ _ Hs Hf) |].
   split; [rewrite (proj1 (step_shape _ _ _ _ Hs)); exact HT |].
-  split; [exists (pre ++ [e]); rewrite Epre, <- app_assoc; reflexivity |].
+  split; [exists (pre ++ [e]); split; [rewrite Epre, <- app_assoc; reflexivity |] |].
+  { intros q [e' [He' Ea]]. apply in_app_or in He' as [He' | [<- | []]].
+    - apply Hi. apply Hpa. exists e'. split; assumption.
+    - exact (Ha q Ea). }
   split.
   - intros y Hy Hyu. destruct (step_origin spec _ _ _ Hs y Hy) as [Hyc | [[z [_ [Ez [_ [_ Ae]]]]] | [z [t [_ [Ee _]]]]]].
     + apply Hu; [exact Hyc | intros H; exact (Hyu (Hi _ H))].
@@ -558,7 +561,7 @@ Lemma W_step : forall S S' c e c2 es y a,
   W c y a -> W c2 y a.
 Proof.
   intros S S' c e c2 es y a Hside Hs Htr Ha Hi Hy Hyu HaU Hacts Hne Hpo Hw.
-  destruct Hside as [Hf [HT [[pre Epre] [Hu [Hk Htd]]]]].
+  destruct Hside as [Hf [HT [[pre [Epre _]] [Hu [Hk Htd]]]]].
   assert (Hex : In (j_jid a) (jids c) -> In (j_jid a) (jids c2))
     by (intros Hj; exact (exists_persist _ _ _ _ _ Hs Htr Hf Hj Hacts)).
   assert (HyS : ~ In (j_jid y) S) by (intros H; exact (Hyu (Hi _ H))).
@@ -686,7 +689,7 @@ Lemma W_child : forall S S' c e c2 es y a,
   In a U -> ~ reach F a y -> acts (j_jid a) es -> j_jid a <> j_jid y -> po L a y -> rel a y ->
   W c2 y a.
 Proof.
-  intros S S' c e c2 es y a [Hf [HT [[pre Epre] [Hu [Hk Htd]]]]] Hs Htr Ha Hi [q Ee] HaU Hnr Hacts Hne Hpo Hrel.
+  intros S S' c e c2 es y a [Hf [HT [[pre [Epre _]] [Hu [Hk Htd]]]]] Hs Htr Ha Hi [q Ee] HaU Hnr Hacts Hne Hpo Hrel.
   assert (HyF : In y (F q)) by (apply forks_of_iff; rewrite Epre, Ee; apply in_or_app; right; left; reflexivity).
   assert (Hyk : In y (forked es0)) by (apply (fork_in_forked _ q); rewrite Epre, Ee; apply in_or_app; right; left; reflexivity).
   assert (HyU : In y U) by (unfold trace_jobs; apply in_or_app; right; exact Hyk).
@@ -754,7 +757,7 @@ Qed.
 Lemma inv_init : SIDE [] cfg0 es0 /\ INV [] cfg0 es0.
 Proof.
   split.
-  - split; [exact Hf0 | split; [reflexivity | split; [exists []; reflexivity |]]].
+  - split; [exact Hf0 | split; [reflexivity | split; [exists []; split; [reflexivity | intros q [e [[] _]]] |]]].
     split; [intros y Hy _; unfold trace_jobs; apply in_or_app; left; exact Hy |].
     split; [intros q k H; right; exact H |].
     intros y Hy. exists y. split; [unfold trace_jobs; apply in_or_app; left; exact Hy | split; reflexivity].
@@ -788,7 +791,7 @@ Lemma walk : forall S c es B, blk_f spec S c es cfg' B -> SIDE S c es -> INV S c
   incl (map fst B) U /\
   (forall pre p cp post, B = pre ++ (p, cp) :: post -> waits_at spec (po L) p cp post) /\
   (forall pre p cp post, B = pre ++ (p, cp) :: post ->
-     exists es', (exists pre', es0 = pre' ++ es') /\ first_act es' = Some (j_jid p) /\
+     exists es', (exists pre', es0 = pre' ++ es' /\ ~ acts (j_jid p) pre') /\ first_act es' = Some (j_jid p) /\
        forall a, In a U -> ~ reach F a p -> acts (j_jid a) es' -> j_jid a <> j_jid p -> po L a p -> rel a p ->
        W cp p a).
 Proof.
@@ -809,7 +812,8 @@ Proof.
       { intros pre p cp post E. destruct pre as [| x pre]; simpl in E.
         2: { injection E as _ E. exact (IHr pre p cp post E). }
         injection E as Ep Ec Epost. subst p cp post.
-        exists (e :: es). split; [exact Hpre | split; [simpl; rewrite Hact; reflexivity |]].
+        exists (e :: es). split; [destruct Hpre as [pre' [Epre' Hpa]]; exists pre'; split; [exact Epre' | intros Hj'; exact (HjS (Hpa _ Hj'))] |].
+        split; [simpl; rewrite Hact; reflexivity |].
         intros a HaU Hnr Ha2 Hne Hpo Hrel.
         exact (Hinv j a ltac:(unfold all_jobs; apply in_or_app; left; exact Hj) HjS HaU Hnr Ha2 Hne Hpo Hrel). }
       intros pre p cp post E. destruct pre as [| x pre]; simpl in E.
@@ -849,7 +853,7 @@ Qed.
     whether that job has started or not. *)
 Theorem waits_running : forall B, blk_f spec [] cfg0 es0 cfg' B ->
   forall pre p c post, B = pre ++ (p, c) :: post ->
-  exists es', (exists pre', es0 = pre' ++ es') /\ first_act es' = Some (j_jid p) /\
+  exists es', (exists pre', es0 = pre' ++ es' /\ ~ acts (j_jid p) pre') /\ first_act es' = Some (j_jid p) /\
     forall a, In a U -> ~ reach F a p -> acts (j_jid a) es' -> j_jid a <> j_jid p -> po L a p -> rel a p ->
     W c p a.
 Proof.

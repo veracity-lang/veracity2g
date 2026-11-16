@@ -729,25 +729,6 @@ Proof.
   - exact (comm_sp_fp _ a b E (Hfp a b Ha Hb Hi)).
 Qed.
 
-(** Conditions read only the shared names they mention: plain shared
-    variables and the arrays they index. *)
-Fixpoint cefp (e : cexp) : list var :=
-  match e with
-  | CENum _ => []
-  | CEVar (VGl x) => [x]
-  | CEVar _ => []
-  | CEArr a e1 => a :: cefp e1
-  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 => cefp e1 ++ cefp e2
-  end.
-
-Fixpoint cfp (φ : cond) : list var :=
-  match φ with
-  | CTrue => []
-  | CNot p => cfp p
-  | CAnd p q | COr p q => cfp p ++ cfp q
-  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cefp e1 ++ cefp e2
-  end.
-
 Lemma eqon_appl : forall l1 l2 g h, eqon (l1 ++ l2) g h -> eqon l1 g h.
 Proof. intros l1 l2 g h H l Hl. apply H. apply in_or_app. left. exact Hl. Qed.
 

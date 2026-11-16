@@ -356,7 +356,7 @@ Lemma local_still_ok : forall cfg j cfg2,
     still_ok spec (c_gstate cfg) j (jr1 ++ jr2 ++ map fst (c_waiting cfg))
              (c_waiting cfg) (c_over cfg).
 Proof.
-  intros cfg j cfg2 H Hj Hfresh. inversion H as [jr1 j0 jr2 jw g T n ov body' s' Hok Hst E0 E1 E2 | | | | |].
+  intros cfg j cfg2 H Hj Hfresh. inversion H as [jr1 j0 jr2 jw g T n ov body' s' Hok Hst Hq E0 E1 E2 | | | | |].
   subst. simpl in *.
   assert (j0 = j).
   { apply (nodup_jid_eq (all_jobs {| c_running := jr1 ++ j0 :: jr2; c_waiting := jw;

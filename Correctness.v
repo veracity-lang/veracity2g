@@ -19,8 +19,8 @@
       the NCB-local variables (Inline.v [dfs_sim], with Part A).  Proved,
       under the assumptions listed at [main_theorem].
 
-    Interleave.v weakens serializability to [interleave_ok], which allows
-    independent jobs, and a spawning job and its descendants, to
+    Interleave.v replaces serializability by [over_atomic]: a job and a
+    job it overtook do not run alongside each other; any other jobs may
     interleave ([main_theorem_interleave]).
 
     This file states the whole as [main_theorem], Part C up to program
@@ -396,12 +396,13 @@ Proof.
   exact (created_in_order spec cfg cfg' es j0 L Htr Hfresh Hall HL rk Hspw a k tk Ha Hk Hpo Htk Hu Hl).
 Qed.
 
-(** [main_theorem] with (S) weakened ([interleave_ok], Interleave.v): a
-    job may start while another runs when the two are independent or the
-    other is its ancestor, and, if it has overtaken jobs, the other is
-    independent of, or an ancestor of, each job of its closure.  For an
-    ancestor, (A1) ([spawn_ok_all]) and its form for conditions
-    ([spawn_cond_ok_all]) keep the two apart. *)
+(** [main_theorem] with (S) replaced by [over_atomic] (Interleave.v): a
+    job and a job it overtook do not run alongside each other.  A job
+    that starts while another runs is then independent of it or its
+    descendant (derived from the wait sets, [waits_running]), and (A1)
+    ([spawn_ok_all]) keeps a descendant apart from what its ancestor runs
+    after forking.  The re-check at a job's first step reads conditions
+    that the other running jobs leave alone ([quiet], Jobs.v). *)
 Theorem main_theorem_i :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (before : job -> job -> Prop) (G : is_global)
@@ -422,20 +423,24 @@ Theorem main_theorem_i :
   j_body j0 = fst (build c) -> j_frame j0 = [] ->
   c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
   trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
-  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B (trace_jobs cfg es) -> waits_complete spec before B ->
+  blk_f spec [] cfg es cfg' B -> over_atomic es B -> waits_complete spec before B ->
+  (forall pre p cp post, B = (pre ++ (p, cp) :: post)%list ->
+     exists es', (exists pre', es = (pre' ++ es')%list /\ ~ acts (j_jid p) pre') /\ first_act es' = Some (j_jid p) /\
+       forall a, In a (trace_jobs cfg es) -> ~ reach (forks_of es) a p -> acts (j_jid a) es' -> j_jid a <> j_jid p ->
+         before a p -> WaitsComplete.rel spec a p -> W cp p a) ->
   let U := trace_jobs cfg es in
   (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
      ncb_job j (nb (j_tid j))) ->
   fp_indep spec U ->
   (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
   (forall L, preorder (forks_of es) j0 L -> StronglySorted before L) ->
-  spawn_ok_all (c_tasks cfg) 0%nat -> spawn_cond_ok_all spec (c_tasks cfg) 0%nat ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
   dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
   exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
 Proof.
   intros c preds locals spec before G nb X Hbj Hirr Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
-    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil Hwc U Hncb Hcomm Htot
-    Hpre Hsp Hspc Hdff.
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hatom Hwc Hwr U Hncb Hcomm Htot
+    Hpre Hsp Hdff.
   assert (Hroot : find_task (c_tasks cfg) 0%nat =
                   Some {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat;
                           t_locals := locals 0%nat |})
@@ -443,12 +448,9 @@ Proof.
   pose proof (of_task_root _ _ _ j0 Hroot Hb0) as Hot.
   (* the execution ends where the sequential run does *)
   rewrite (exec_dfs_sp_i spec before Hbj Hds Hirr G nb Hvalid Hstable cfg es cfg' B j0 gs kids
-             Hr Hw Ho Htr Hterm Hfresh HB Hwc Hil Hncb (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi))
-             (fun a b c Ha Hb Hc Hi => proj2 (Hcomm a b Ha Hb Hi) c Hc)
+             Hr Hw Ho Htr Hterm Hfresh HB Hwc Hatom Hwr Hncb (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi))
              (fun x y Hx _ Hry Hne => anc_a1 spec cfg cfg' es j0 Htr Hfresh
                 (ltac:(unfold all_jobs; rewrite Hr, Hw; reflexivity)) Hot Hsp x y Hx Hry Hne)
-             (fun x y Hx _ Hry Hne => anc_a1_cond spec cfg cfg' es j0 Htr Hfresh
-                (ltac:(unfold all_jobs; rewrite Hr, Hw; reflexivity)) Hot Hsp Hspc x y Hx Hry Hne)
              (fp_comm_trace spec cfg es cfg' Htr Hfresh (fun a b Ha Hb Hi => proj1 (Hcomm a b Ha Hb Hi)))
              (fp_cond_trace spec U Hcomm) Htot Hpre 0%nat Hot Hsp Hdff).
   (* (A1) from the syntactic condition; the sequential run is the original program *)
@@ -456,7 +458,7 @@ Proof.
   exact (sequential_sim c preds locals X Hnd Hok0 Hok Hlocx cfg j0 gs kids HT Hb0 Hf0 Hdfs).
 Qed.
 
-(** [main_theorem_spawners] with (S) weakened to [interleave_ok]. *)
+(** [main_theorem_spawners] with (S) replaced by [over_atomic]. *)
 Theorem main_theorem_interleave :
   forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
          (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
@@ -474,7 +476,7 @@ Theorem main_theorem_interleave :
   j_body j0 = fst (build c) -> j_frame j0 = [] ->
   c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
   trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
-  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B (trace_jobs cfg es) ->
+  blk_f spec [] cfg es cfg' B -> over_atomic es B ->
   let U := trace_jobs cfg es in
   (forall L, preorder (forks_of es) j0 L ->
      forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
@@ -485,12 +487,12 @@ Theorem main_theorem_interleave :
      ncb_job j (nb (j_tid j))) ->
   fp_indep spec U ->
   (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
-  spawn_ok_all (c_tasks cfg) 0%nat -> spawn_cond_ok_all spec (c_tasks cfg) 0%nat ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
   dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
   exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
 Proof.
   intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
-    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred [rk Hspw] Hncb Hcomm Htot Hsp Hspc Hdff.
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred [rk Hspw] Hncb Hcomm Htot Hsp Hdff.
   assert (Hall : all_jobs cfg = [j0]) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
   destruct (forks_bounds spec cfg es cfg' Htr Hfresh) as [Hb1 _].
   destruct (preorder_exists (forks_of es) (c_next cfg')
@@ -505,7 +507,8 @@ Proof.
            Hds Hvalid Hstable Hnd Hok0 Hok Hlocx cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho
            Htr Hterm Hfresh HB Hil
            (waits_complete_po spec cfg cfg' es j0 L Htr Hfresh Hall HL (Hpred L HL) Hc B HB)
-           Hncb Hcomm Htot); [| exact Hsp | exact Hspc | exact Hdff].
+           (waits_running spec cfg cfg' es j0 L Htr Hfresh Hall HL (Hpred L HL) Hc B HB)
+           Hncb Hcomm Htot); [| exact Hsp | exact Hdff].
   intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
 Qed.
 
@@ -530,7 +533,7 @@ Corollary main_theorem_checked :
   j_tid j0 = 0%nat -> j_body j0 = fst (build c) -> j_frame j0 = [] ->
   c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
   trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
-  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B (trace_jobs cfg es) ->
+  blk_f spec [] cfg es cfg' B -> over_atomic es B ->
   let U := trace_jobs cfg es in
   (forall L, preorder (forks_of es) j0 L ->
      forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
@@ -541,12 +544,12 @@ Corollary main_theorem_checked :
      ncb_job j (nb (j_tid j))) ->
   (forall a b, indep_s spec a b -> tdep_ok (c_tasks cfg) spec (j_tid a) (j_tid b) = true) ->
   (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
-  spawn_ok_all (c_tasks cfg) 0%nat -> spawn_cond_ok_all spec (c_tasks cfg) 0%nat ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
   dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
   exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
 Proof.
   intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
-    cfg es cfg' B j0 gs kids HT Ht0 Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred Hspw Hncb Hck Htot Hsp Hspc Hdff.
+    cfg es cfg' B j0 gs kids HT Ht0 Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred Hspw Hncb Hck Htot Hsp Hdff.
   apply (main_theorem_interleave c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
            cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil Hpred Hspw Hncb);
     try assumption.
@@ -805,28 +808,30 @@ Qed.
                      the children of the earlier ones are created first
                      ([ord_of_cr], [cr_chain]).  [main_theorem_spawners]
                      replaces (H2) by [spawners_ok].
-    Interleave.v     (S) weakened to [interleave_ok]: a job may start
-                     while another runs when the two are independent or
-                     the other is its ancestor; and if it has overtaken
-                     jobs, each job it starts within is independent of, or
-                     an ancestor of, each job of its closure.  Running the
-                     jobs one at a time in first-action order still ends
-                     in the final state ([interleave_inv]): each action
-                     moves left past the runs of the jobs that started
-                     after its job, which are disjoint from it, or are
-                     its descendants, which (A1) keeps apart from the code
-                     it runs after forking ([anc_a1], from
-                     [spawn_ok_all]).  The re-check facts carry over: the
-                     state where a job runs in that order is the state at
-                     its first action followed by what the jobs it
-                     started within still do ([complete_chain]), which
-                     writes nothing its re-check reads, by (D) for
-                     independent jobs and by (A1) for conditions
-                     ([anc_a1_cond], from [spawn_cond_ok_all]) for
-                     ancestors.  [main_theorem_interleave] is
-                     [main_theorem_spawners] under [interleave_ok] and
-                     [spawn_cond_ok_all]; contiguous traces satisfy
-                     [interleave_ok] ([contiguous_interleave_ok]).
+    Interleave.v     (S) replaced by [over_atomic]: a job and a job it
+                     overtook do not run alongside each other (what lock
+                     synthesis must provide).  A job that starts while
+                     another runs is then independent of it or its
+                     descendant: otherwise the wait sets
+                     ([waits_running], [waits_complete]) make one
+                     overtake the other.  Running the jobs one at a time
+                     in first-action order still ends in the final state
+                     ([interleave_inv]): each action moves left past the
+                     runs of the jobs that started after its job, which
+                     are disjoint from it, or are its descendants, which
+                     (A1) keeps apart from the code it runs after forking
+                     ([anc_a1], from [spawn_ok_all]).  The re-check facts
+                     carry over: the state where a job runs in that order
+                     is the state at its first action followed by what
+                     the jobs it started within still do
+                     ([complete_chain]), and the re-check requires those
+                     running jobs to write nothing its conditions read
+                     ([quiet], Jobs.v).  [main_theorem_interleave] is
+                     [main_theorem_spawners] under [over_atomic];
+                     contiguous traces satisfy it
+                     ([contiguous_over_atomic]).  [spawn_cond_ok_allb]
+                     checks (A1) for conditions, which the theorem no
+                     longer needs.
 
     (D+) is not assumed, nor is it that independent jobs do not change
     each other's conditions: [main_theorem] derives both from disjoint

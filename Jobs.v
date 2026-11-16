@@ -260,6 +260,29 @@ Definition unordered (spec : sched_spec) (g : state) (j1 j2 : job) : Prop :=
      sp_cond spec (j_tid j2) (j_tid j1) = Some φ21 /\
      cond_eval g (j_lstate j2) (j_lstate j1) φ21 = true).
 
+(** Conditions read only the shared names they mention: plain shared
+    variables and the arrays they index. *)
+Fixpoint cefp (e : cexp) : list var :=
+  match e with
+  | CENum _ => []
+  | CEVar (VGl x) => [x]
+  | CEVar _ => []
+  | CEArr a e1 => a :: cefp e1
+  | CEPlus e1 e2 | CEMinus e1 e2 | CEMult e1 e2 | CEDiv e1 e2 | CEMod e1 e2 => cefp e1 ++ cefp e2
+  end.
+
+Fixpoint cfp (φ : cond) : list var :=
+  match φ with
+  | CTrue => []
+  | CNot p => cfp p
+  | CAnd p q | COr p q => cfp p ++ cfp q
+  | CEq e1 e2 | CLe e1 e2 | CLt e1 e2 => cefp e1 ++ cefp e2
+  end.
+
+(** What a job's remaining code writes, outside its frame. *)
+Definition rem_writes (x : job) : list var :=
+  filter (fun v => negb (memb v (j_frame x))) (writes (j_body x)).
+
 Section Rules.
 
 Variable spec : sched_spec.
@@ -315,6 +338,25 @@ Proof.
   - intros m wm Hc. exfalso. exact (closure_nil _ _ _ _ _ H Hc).
 Qed.
 
+(** The other running jobs leave alone what j's re-check reads: their
+    remaining code writes no shared name that a condition between j and a
+    job it overtook, or between two jobs of its closure, reads. *)
+Definition quiet (j : job) (running others : list job) (jw : list (job * wset))
+                 (ov : job_id -> list job_id) : Prop :=
+  forall x, In x running -> forall φ,
+    ((exists j2, In j2 others /\ In (j_jid j2) (ov (j_jid j)) /\ sp_cond spec (j_tid j) (j_tid j2) = Some φ) \/
+     (exists j1 j2, in_closure ov jw others j j1 /\ in_closure ov jw others j j2 /\
+        (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ))) ->
+    forall v, In v (cfp φ) -> ~ In v (rem_writes x).
+
+(** A job that overtook nothing needs none. *)
+Lemma quiet_nil : forall j running others jw ov, ov (j_jid j) = [] -> quiet j running others jw ov.
+Proof.
+  intros j running others jw ov H x _ φ [[j2 [_ [Ho _]]] | [j1 [j2 [C1 _]]]].
+  - rewrite H in Ho. contradiction.
+  - exfalso. exact (closure_nil _ _ _ _ _ H C1).
+Qed.
+
 Inductive config_step : config -> event -> config -> Prop :=
 
   (** ── SC_Local ────────────────────────────────────────────────────────
@@ -323,12 +365,14 @@ Inductive config_step : config -> event -> config -> Prop :=
       frame is ever read), and the shared state takes it outside the frame.
       Before its first step, a job that overtook others re-checks that the
       overtaking is still justified in the current state ([still_ok]),
-      over the closure of the jobs it overtook; the step then clears its
-      overtaken set. *)
+      over the closure of the jobs it overtook, and that the other running
+      jobs leave alone what that re-check reads ([quiet]); the step then
+      clears its overtaken set. *)
   | SC_Local :
       forall jr1 j jr2 jw g T n ov body' s',
       still_ok g j (jr1 ++ jr2 ++ map fst jw) jw ov ->
       ⟨ j_body j , merge (j_frame j) (j_lstate j) g ⟩ ↝ ⟨ body' , s' ⟩ ->
+      quiet j (jr1 ++ jr2) (jr1 ++ jr2 ++ map fst jw) jw ov ->
       config_step
         {| c_running := jr1 ++ j :: jr2; c_waiting := jw; c_gstate := g;
            c_tasks := T; c_next := n; c_over := ov |}
