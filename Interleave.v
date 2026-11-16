@@ -689,7 +689,8 @@ Lemma still_ok_transfer : forall spec s s' p others jw ov,
   still_ok spec s p others jw ov ->
   (forall j2 φ, In j2 others -> In (j_jid j2) (ov (j_jid p)) -> sp_cond spec (j_tid p) (j_tid j2) = Some φ ->
      eqon (cfp φ) s s') ->
-  (forall j1 j2 φ, in_closure ov jw others p j1 -> in_closure ov jw others p j2 ->
+  (fixed_over spec p others ov \/
+   forall j1 j2 φ, in_closure ov jw others p j1 -> in_closure ov jw others p j2 ->
      (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ) ->
      eqon (cfp φ) s s') ->
   still_ok spec s' p others jw ov.
@@ -697,7 +698,8 @@ Proof.
   intros spec s s' p others jw ov [Ok1 OkF] H1 H2. split.
   - intros j2 Hj Ho. destruct (Ok1 j2 Hj Ho) as [φ [Hφ He]]. exists φ. split; [exact Hφ |].
     rewrite <- (cond_eval_on φ s s' _ _ (H1 j2 φ Hj Ho Hφ)). exact He.
-  - destruct OkF as [Fx | [Ok2 Ok3]]; [left; exact Fx | right; split; [| exact Ok3]].
+  - destruct OkF as [Fx | [Ok2 Ok3]]; [left; exact Fx |].
+    destruct H2 as [Fx | H2]; [left; exact Fx | right; split; [| exact Ok3]].
     intros j1 j2 C1 C2 Hne. destruct (Ok2 j1 j2 C1 C2 Hne) as [Hi | [φ12 [φ21 [E12 [V12 [E21 V21]]]]]];
       [left; exact Hi | right].
     exists φ12, φ21.
@@ -1834,14 +1836,9 @@ Proof.
       assert (Hoth : incl (jr1 ++ jr2 ++ map fst (c_waiting c)) (all_jobs c)).
       { intros y Hy. unfold all_jobs. rewrite Erun. repeat rewrite in_app_iff in *. simpl. tauto. }
       (* every job before p stays clear of what p's re-check reads *)
-      assert (Hclear : forall pi qi, In (pi, qi) Ch -> forall φ,
-                ((exists j2, In j2 (jr1 ++ jr2 ++ map fst (c_waiting c)) /\ In (j_jid j2) (c_over c (j_jid p)) /\
-                   sp_cond spec (j_tid p) (j_tid j2) = Some φ) \/
-                 (exists j1 j2, in_closure (c_over c) (c_waiting c) (jr1 ++ jr2 ++ map fst (c_waiting c)) p j1 /\
-                   in_closure (c_over c) (c_waiting c) (jr1 ++ jr2 ++ map fst (c_waiting c)) p j2 /\
-                   (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ))) ->
-                forall v, In v (cfp φ) -> ~ In v (shwr qi)).
-      { intros pi qi Hi φ Hφ v Hv Hwv.
+      assert (Hrw : forall pi qi v, In (pi, qi) Ch -> In v (shwr qi) ->
+                exists k, In k (jr1 ++ jr2) /\ In v (rem_writes k)).
+      { intros pi qi v Hi Hwv.
         destruct (Hcur pi qi Hi) as [[k [Hk Ek]] | [Hs _]].
         2: { unfold shwr in Hwv. rewrite Hs in Hwv. apply outside_In in Hwv as [[] _]. }
         (* pi's record at c has acted, so it runs, and it is not p *)
@@ -1851,12 +1848,11 @@ Proof.
         { unfold all_jobs in Hk. apply in_app_or in Hk as [Hk | Hk]; [exact Hk | exfalso].
           apply in_map_iff in Hk as [[k0 w] [Ek0 Hkw]]. simpl in Ek0. subst k0.
           apply (Hwt (k, w) Hkw). simpl. rewrite Ejk. exact (in_ids_of _ _ _ Hi). }
-        assert (Hkp : In k (jr1 ++ jr2)).
-        { rewrite Erun in Hkr. apply in_app_or in Hkr as [Hkr | [Ekp | Hkr]];
+        exists k. split.
+        - rewrite Erun in Hkr. apply in_app_or in Hkr as [Hkr | [Ekp | Hkr]];
             [apply in_or_app; left; exact Hkr | | apply in_or_app; right; exact Hkr].
-          exfalso. apply HpC. rewrite Ekp, Ejk. exact (in_ids_of _ _ _ Hi). }
-        assert (Hw2 : In v (shwr k)) by (rewrite <- (proj2 (jeq_fp _ _ Ek)); exact Hwv).
-        exact (Hq k Hkp φ Hφ v Hv Hw2). }
+          exfalso. apply HpC. rewrite Ekp, Ejk. exact (in_ids_of _ _ _ Hi).
+        - change (In v (shwr k)). rewrite <- (proj2 (jeq_fp _ _ Ek)). exact Hwv. }
       (* the state after the jobs before p, run one at a time, differs from the state at p's
          first action only where those jobs still write *)
       destruct (complete_chain T Ch _ _ Kc RC) as [cs' [Rs' Hag]].
@@ -1898,9 +1894,12 @@ Proof.
       apply (facts_core_s spec before before_jid dep_same cs' p c post jr1 jr2 Hfc Hp Erun); [| exact Hnd' | exact Hpn | | exact (Hwc preB p c post E)].
       + apply (still_ok_transfer spec (c_gstate c) cs' p _ _ _ Okc).
         * intros j2 φ Hj2 Hov2 Hφ l Hl. symmetry. apply Hag. intros pi qi Hi Hwv.
-          exact (Hclear pi qi Hi φ (or_introl (ex_intro _ j2 (conj Hj2 (conj Hov2 Hφ)))) (base l) Hl Hwv).
-        * intros j1 j2 φ C1 C2 Hφ l Hl. symmetry. apply Hag. intros pi qi Hi Hwv.
-          exact (Hclear pi qi Hi φ (or_intror (ex_intro _ j1 (ex_intro _ j2 (conj C1 (conj C2 Hφ))))) (base l) Hl Hwv).
+          destruct (Hrw pi qi (base l) Hi Hwv) as [k [Hk Hw']].
+          exact (proj1 Hq k Hk j2 φ Hj2 Hov2 Hφ (base l) Hl Hw').
+        * destruct (proj2 Hq) as [Fx | Q2]; [left; exact Fx | right].
+          intros j1 j2 φ C1 C2 Hφ l Hl. symmetry. apply Hag. intros pi qi Hi Hwv.
+          destruct (Hrw pi qi (base l) Hi Hwv) as [k [Hk Hw']].
+          exact (Q2 k Hk j1 j2 φ C1 C2 Hφ (base l) Hl Hw').
       + intros y c' y0 Hy Hy0 Ey.
         rewrite (blk_f_views spec _ _ _ _ _ Hsuf Hfc y c' (or_intror Hy) y0 Hy0 Ey). apply same_refl.
     - (* every job before p is done: the state at p's first action is that of the jobs before it *)

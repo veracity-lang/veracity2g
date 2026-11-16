@@ -256,7 +256,7 @@ Proof.
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_g) _ eq_refl) eq_refl
               ltac:(discriminate)
               [] job_g [] [(job_f 0, empty_wset); (job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
-              s0 [] 3 ov2 eq_refl eq_refl) as [m1 [l1 Tg]]; [| intros x [] |].
+              s0 [] 3 ov2 eq_refl eq_refl) as [m1 [l1 Tg]]; [| split; [intros x [] | right; intros x []] |].
   { split; [| right; split].
     - intros j2 Hj2 _. exists φ_cx. simpl in Hj2.
       destruct Hj2 as [<- | [<- | []]]; (split; [reflexivity | vm_compute; reflexivity]).
@@ -268,12 +268,12 @@ Proof.
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_f) _ eq_refl) eq_refl
               ltac:(discriminate)
               [] (job_f 0) [] [(job_f 1, {| ws_jobs := [0%nat]; ws_tasks := [] |})]
-              g1 [] 3 ov3 eq_refl eq_refl) as [m2 [l2 Tf1]]; [vacuous | intros x [] |].
+              g1 [] 3 ov3 eq_refl eq_refl) as [m2 [l2 Tf1]]; [vacuous | split; [intros x [] | right; intros x []] |].
   set (g2 := merge (frame cx_f) g1 sf1) in Tf1.
   set (sf2 := exec (ncb_cmd cx_f) (merge (frame cx_f) ("k" !-> 3%Z ; empty_state) g2)).
   destruct (local_run (spec_cx false) _ _ _ _ (loop_free_run (ncb_cmd cx_f) _ eq_refl) eq_refl
               ltac:(discriminate)
-              [] (job_f 1) [] [] g2 [] 3 ov5 eq_refl eq_refl) as [m3 [l3 Tf2]]; [vacuous | intros x [] |].
+              [] (job_f 1) [] [] g2 [] 3 ov5 eq_refl eq_refl) as [m3 [l3 Tf2]]; [vacuous | split; [intros x [] | right; intros x []] |].
   set (g3 := merge (frame cx_f) g2 sf2) in Tf2.
   set (es := [EDepElim 2 0; EDepElim 2 1; EFinish 2] ++ repeat (ELocal 2) m1 ++
              [ETerm 2; EFinish 0] ++ repeat (ELocal 0) m2 ++

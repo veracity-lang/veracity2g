@@ -340,21 +340,23 @@ Qed.
 
 (** The other running jobs leave alone what j's re-check reads: their
     remaining code writes no shared name that a condition between j and a
-    job it overtook, or between two jobs of its closure, reads. *)
+    job it overtook reads, nor, unless those conditions read only the two
+    jobs' parameters ([fixed_over]), one between two jobs of its closure. *)
 Definition quiet (j : job) (running others : list job) (jw : list (job * wset))
                  (ov : job_id -> list job_id) : Prop :=
-  forall x, In x running -> forall φ,
-    ((exists j2, In j2 others /\ In (j_jid j2) (ov (j_jid j)) /\ sp_cond spec (j_tid j) (j_tid j2) = Some φ) \/
-     (exists j1 j2, in_closure ov jw others j j1 /\ in_closure ov jw others j j2 /\
-        (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ))) ->
-    forall v, In v (cfp φ) -> ~ In v (rem_writes x).
+  (forall x, In x running -> forall j2 φ, In j2 others -> In (j_jid j2) (ov (j_jid j)) ->
+     sp_cond spec (j_tid j) (j_tid j2) = Some φ -> forall v, In v (cfp φ) -> ~ In v (rem_writes x)) /\
+  (fixed_over j others ov \/
+   forall x, In x running -> forall j1 j2 φ, in_closure ov jw others j j1 -> in_closure ov jw others j j2 ->
+     (sp_cond spec (j_tid j1) (j_tid j2) = Some φ \/ sp_cond spec (j_tid j2) (j_tid j1) = Some φ) ->
+     forall v, In v (cfp φ) -> ~ In v (rem_writes x)).
 
 (** A job that overtook nothing needs none. *)
 Lemma quiet_nil : forall j running others jw ov, ov (j_jid j) = [] -> quiet j running others jw ov.
 Proof.
-  intros j running others jw ov H x _ φ [[j2 [_ [Ho _]]] | [j1 [j2 [C1 _]]]].
-  - rewrite H in Ho. contradiction.
-  - exfalso. exact (closure_nil _ _ _ _ _ H C1).
+  intros j running others jw ov H. split.
+  - intros x _ j2 φ _ Ho. rewrite H in Ho. contradiction.
+  - right. intros x _ j1 j2 φ C1. exfalso. exact (closure_nil _ _ _ _ _ H C1).
 Qed.
 
 Inductive config_step : config -> event -> config -> Prop :=
