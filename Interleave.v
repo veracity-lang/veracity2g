@@ -629,6 +629,52 @@ Definition spawn_cond_ok (spec : sched_spec) (T : task_list) (w : task_id) : Pro
 Definition spawn_cond_ok_all (spec : sched_spec) (T : task_list) (w : task_id) : Prop :=
   spawn_cond_ok spec T w /\ forall u a, Footprint.reach T w u a -> spawn_cond_ok spec T u.
 
+(** A decidable check for [spawn_cond_ok_all], over the spawn closure of
+    [spawn_ok_allb]; [ts] lists the tasks with commutativity entries. *)
+Definition cond_reads_ok (w : list var) (o : option cond) : bool :=
+  match o with Some φ => forallb (fun v => negb (memb v w)) (cfp φ) | None => true end.
+
+Definition cond_ok_from (spec : sched_spec) (T : task_list) (ts : list task_id) (n : nat) (x : task_id) : bool :=
+  match find_task T x with
+  | None => true
+  | Some tx => forallb (fun p => forallb (fun t =>
+                 cond_reads_ok (after_wr (t_body tx)) (sp_cond spec (fst p) t) &&
+                 cond_reads_ok (after_wr (t_body tx)) (sp_cond spec t (fst p))) ts) (cert T n x)
+  end.
+
+Definition spawn_cond_ok_allb (spec : sched_spec) (T : task_list) (ts : list task_id) (n : nat) (w : task_id) : bool :=
+  let D := w :: map fst (cert T n w) in
+  forallb (closed T n) D && forallb (cond_ok_from spec T ts n) D.
+
+Lemma cond_reads_ok_sound : forall w φ, cond_reads_ok w (Some φ) = true ->
+  forall v, In v (cfp φ) -> ~ In v w.
+Proof.
+  intros w φ H v Hv. simpl in H. rewrite forallb_forall in H.
+  specialize (H v Hv). rewrite negb_true_iff, memb_false in H. exact H.
+Qed.
+
+Theorem spawn_cond_ok_allb_sound : forall spec T ts n w,
+  (forall u t φ, sp_cond spec u t = Some φ -> In u ts /\ In t ts) ->
+  spawn_cond_ok_allb spec T ts n w = true -> spawn_cond_ok_all spec T w.
+Proof.
+  intros spec T ts n w Hts H. unfold spawn_cond_ok_allb in H. apply andb_true_iff in H as [Hc Ho].
+  set (D := w :: map fst (cert T n w)) in *.
+  assert (Ok : forall x, In x D -> spawn_cond_ok spec T x).
+  { intros x Hx tx Htx u a Hr t φ Hφ v Hv.
+    pose proof (reach_cert T n w x u a Hc Hr Hx) as Hin.
+    rewrite forallb_forall in Ho. pose proof (Ho x Hx) as Ox. unfold cond_ok_from in Ox.
+    rewrite Htx, forallb_forall in Ox. specialize (Ox _ Hin). simpl in Ox.
+    rewrite forallb_forall in Ox.
+    destruct Hφ as [Hφ | Hφ].
+    - specialize (Ox t (proj2 (Hts _ _ _ Hφ))). apply andb_true_iff in Ox as [O1 _].
+      rewrite Hφ in O1. exact (cond_reads_ok_sound _ _ O1 v Hv).
+    - specialize (Ox t (proj1 (Hts _ _ _ Hφ))). apply andb_true_iff in Ox as [_ O2].
+      rewrite Hφ in O2. exact (cond_reads_ok_sound _ _ O2 v Hv). }
+  split; [apply Ok; left; reflexivity |].
+  intros u a Hr. apply Ok. right.
+  apply (in_map fst (cert T n w) (u, a)). exact (reach_cert T n w w u a Hc Hr (or_introl eq_refl)).
+Qed.
+
 (** The re-check carries over to a state that agrees on what its
     conditions read. *)
 Lemma still_ok_transfer : forall spec s s' p others jw ov,

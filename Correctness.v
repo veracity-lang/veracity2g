@@ -566,6 +566,42 @@ Example mot_spawn_ok : forall calc compute calc2 calc3 preds,
   spawn_ok_all (to_tasks preds mot_locals (mot_ast calc compute calc2 calc3)) 0%nat.
 Proof. intros. apply (spawn_ok_allb_sound _ 4). reflexivity. Qed.
 
+(** The specification of Ex. motivation on its tasks: f is task 2, g is
+    task 3 ([mot_build]). *)
+Definition mot_cond_fg : cond :=
+  COr (CNot (CEq (CEVar (VF "i")) (CEVar (VG "i"))))
+      (CAnd (CEq (CEVar (VF "i")) (CEVar (VG "i"))) (CLt (CENum 0) (CEArr "arr" (CEVar (VF "i"))))).
+Definition mot_cond_ne : cond := CNot (CEq (CEVar (VF "i")) (CEVar (VG "i"))).
+
+Definition mot_spec : sched_spec := {|
+  sp_cond := fun u t =>
+    match u, t with
+    | 2, 3 | 3, 2 => Some mot_cond_fg
+    | 2, 2 | 3, 3 => Some mot_cond_ne
+    | _, _ => None
+    end%nat;
+  sp_dep := fun _ _ => true; sp_later := fun _ => [] |}.
+
+(** The running example also satisfies (A1) for the conditions: after
+    spawning, the loop writes only i, which no condition reads. *)
+Example mot_spawn_cond_ok : forall calc compute calc2 calc3 preds,
+  spawn_cond_ok_all mot_spec (to_tasks preds mot_locals (mot_ast calc compute calc2 calc3)) 0%nat.
+Proof.
+  intros. apply (spawn_cond_ok_allb_sound _ _ [2; 3]%nat 4).
+  - intros u t φ H. simpl in H.
+    destruct u as [| [| [| [| u]]]]; try discriminate; destruct t as [| [| [| [| t]]]]; try discriminate;
+      simpl; auto.
+  - reflexivity.
+Qed.
+
+(** A loop that writes, after spawning, an array that the condition of
+    the jobs it spawns reads is rejected. *)
+Example spawn_cond_ok_rejects :
+  spawn_cond_ok_allb mot_spec
+    [ {| t_id := 0%nat; t_body := CSeq (CNewJob 2%nat []) (CStore "arr" 0%Z 1%Z); t_preds := []; t_locals := [] |};
+      {| t_id := 2%nat; t_body := CSkip; t_preds := []; t_locals := [] |} ] [2; 3]%nat 4 0%nat = false.
+Proof. reflexivity. Qed.
+
 (** A parent that writes, after spawning, a variable its child reads is
     rejected. *)
 Example spawn_ok_rejects :
