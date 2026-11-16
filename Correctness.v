@@ -509,6 +509,53 @@ Proof.
   intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
 Qed.
 
+(** The whole under the weakened (S), with (D) as the decidable check on
+    tasks and the specification ([tdep_ok], as in [main_theorem_static]):
+    what remains assumed about the dependence analysis is (H1) and that it
+    relates every two jobs whose tasks fail the check. *)
+Corollary main_theorem_checked :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_tid j0 = 0%nat -> j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B -> interleave_ok spec es B (trace_jobs cfg es) ->
+  let U := trace_jobs cfg es in
+  (forall L, preorder (forks_of es) j0 L ->
+     forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
+       find_task (c_tasks cfg) (j_tid y) = Some ty ->
+       reach (forks_of es) a y \/ In (j_tid a) (t_preds ty) \/ In (j_tid a) (sp_later spec (j_tid y))) ->
+  (exists rk, spawners_ok spec (c_tasks cfg) j0 rk) ->
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  (forall a b, indep_s spec a b -> tdep_ok (c_tasks cfg) spec (j_tid a) (j_tid b) = true) ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  spawn_ok_all (c_tasks cfg) 0%nat -> spawn_cond_ok_all spec (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Ht0 Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil U Hpred Hspw Hncb Hck Htot Hsp Hspc Hdff.
+  apply (main_theorem_interleave c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+           cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil Hpred Hspw Hncb);
+    try assumption.
+  apply (tdep_fp_indep spec cfg es cfg' j0 Htr); [unfold all_jobs; rewrite Hr, Hw; reflexivity | | exact Hck].
+  exists {| t_id := 0%nat; t_body := fst (build c); t_preds := preds 0%nat; t_locals := locals 0%nat |}.
+  rewrite Ht0, HT. unfold to_tasks. rewrite find_map_tasks. simpl.
+  split; [reflexivity | split; [exact Hb0 | rewrite Hf0; intros x []]].
+Qed.
+
 (** (D) as a decidable check on the tasks and the specification: the
     analysis declares two jobs independent only if their tasks pass
     [tdep_ok].  The initial job is the root task's. *)
@@ -787,8 +834,9 @@ Qed.
     derives the footprints from a decidable check on tasks and the
     specification ([tdep_ok], [tdep_fp_indep]).  Assumed, not proved:
     that the tool's dependence analysis relates any two jobs whose tasks
-    fail the check.  The implementation does not count the variables of
-    conditions as reads, so this part is not argued for it.  Not covered by the JobGen rule: an ancestor
+    fail the check.  The implementation counts the shared variables
+    of the conditions involving a named block as reads of that block
+    (Exe_pdg.cond_read_ids).  Not covered by the JobGen rule: an ancestor
     that writes a variable after forking a task that writes it too.
     Not modeled: a job that writes a by-value copy
     (2d-array, psdswp pass q and the job mutates it); JobGen does not pass
