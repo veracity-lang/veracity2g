@@ -353,13 +353,13 @@ Proof. reflexivity. Qed.
 Example tdep_ok_accepts :
   let T := [ {| t_id := 1%nat; t_body := CAsgn "x" 1%Z; t_preds := []; t_locals := [] |};
              {| t_id := 2%nat; t_body := CAsgn "y" 2%Z; t_preds := []; t_locals := [] |} ] in
-  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false |} 1%nat 2%nat = true.
+  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false; sp_later := fun _ => [] |} 1%nat 2%nat = true.
 Proof. reflexivity. Qed.
 
 Example tdep_ok_rejects :
   let T := [ {| t_id := 1%nat; t_body := CAsgn "x" 1%Z; t_preds := []; t_locals := [] |};
              {| t_id := 2%nat; t_body := CAsgn "y" (AVar "x"); t_preds := []; t_locals := [] |} ] in
-  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false |} 1%nat 2%nat = false.
+  tdep_ok T {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => false; sp_later := fun _ => [] |} 1%nat 2%nat = false.
 Proof. reflexivity. Qed.
 
 Example tdep_ok_rejects_cond :
@@ -367,7 +367,7 @@ Example tdep_ok_rejects_cond :
              {| t_id := 2%nat; t_body := CAsgn "y" 2%Z; t_preds := []; t_locals := [] |} ] in
   tdep_ok T {| sp_cond := fun u v => if andb (Nat.eqb u 2) (Nat.eqb v 2)
                                      then Some (CEq (CEVar (VGl "x")) (CENum 0)) else None;
-               sp_dep := fun _ _ => false |} 1%nat 2%nat = false.
+               sp_dep := fun _ _ => false; sp_later := fun _ => [] |} 1%nat 2%nat = false.
 Proof. reflexivity. Qed.
 
 (* ================================================================= *)

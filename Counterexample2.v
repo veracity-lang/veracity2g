@@ -127,7 +127,8 @@ Definition c2_spec : sched_spec := {|
     if orb (Nat.eqb t Y_task) (Nat.eqb t' Y_task) then None else c2_φ (is_f t) (is_f t');
   sp_dep := fun j1 j2 =>
     negb (orb (Nat.eqb (j_tid j1) Y_task && Nat.eqb (j_tid j2) G_task)
-              (Nat.eqb (j_tid j1) G_task && Nat.eqb (j_tid j2) Y_task)) |}.
+              (Nat.eqb (j_tid j1) G_task && Nat.eqb (j_tid j2) Y_task));
+  sp_later := fun _ => [] |}.
 
 Definition c2_job_y : job := {|
   j_jid := 0; j_tid := Y_task; j_frame := frame c2_y;

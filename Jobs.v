@@ -186,9 +186,29 @@ Inductive event : Type :=
     [sp_dep j j'] — whether the dependence analysis relates the two jobs;
       [false] means they access disjoint data (an assumption, "sound PDG"). *)
 Record sched_spec : Type := {
-  sp_cond : task_id -> task_id -> option cond;
-  sp_dep  : job -> job -> bool
+  sp_cond  : task_id -> task_id -> option cond;
+  sp_dep   : job -> job -> bool;
+  sp_later : task_id -> list task_id
 }.
+
+(** [sp_later t] — the tasks a new job of task t waits for only once no
+    other job can spawn more of their jobs ({\sc WaitNewTask}), rather
+    than on their jobs that exist when it is spawned (the runtime's
+    [wait_complete]). *)
+
+(** The tasks [c] may spawn, directly or through the tasks it spawns. *)
+Fixpoint nj_targets (c : cmd) : list task_id :=
+  match c with
+  | CNewJob u _ => [u]
+  | CSeq c1 c2 | CIf _ c1 c2 => nj_targets c1 ++ nj_targets c2
+  | CWhile _ c1 | CNCB _ _ c1 => nj_targets c1
+  | _ => []
+  end.
+
+Inductive may_spawn (T : task_list) : cmd -> task_id -> Prop :=
+  | MS_dir : forall c t, In t (nj_targets c) -> may_spawn T c t
+  | MS_tr : forall c u tu t, In u (nj_targets c) -> find_task T u = Some tu ->
+      may_spawn T (t_body tu) t -> may_spawn T c t.
 
 (** A condition that reads only the two jobs' parameters: its value
     does not depend on the shared state. *)
@@ -331,11 +351,13 @@ Inductive config_step : config -> event -> config -> Prop :=
            c_tasks := T; c_next := n; c_over := ov |}
 
   (** ── SC_WaitNewTask ────────────────────────────────────────────────────
-      A waiting job picks a task id t from its task-wait set and waits on
-      all current jobs of task t. *)
+      A waiting job picks a task id t from its task-wait set, once no
+      other job can spawn a job of t any more, and waits on all current
+      jobs of task t. *)
   | SC_WaitNewTask :
       forall jr jw1 j w jw2 t jids g T n ov,
       In t (ws_tasks w) ->
+      (forall j', In j' (jr ++ map fst (jw1 ++ jw2)) -> ~ may_spawn T (j_body j') t) ->
       jids = filter (fun jid => negb (Nat.eqb jid (j_jid j)))
                (map j_jid (filter (fun jb => Nat.eqb (j_tid jb) t)
                                   (jr ++ map fst (jw1 ++ jw2)))) ->
@@ -396,14 +418,14 @@ Inductive config_step : config -> event -> config -> Prop :=
       A running job whose next action is newJob(tid, args) spawns a job of
       task tid and continues with the rest of its body.  The new job holds
       the parent's current values of [args] and starts in J^W, waiting on
-      all current jobs whose task is a direct predecessor of tid (excluding
-      the parent's task).  Deferred predecessors (ws_tasks) are simplified
-      to the empty list. *)
+      all other current jobs whose task is a direct predecessor of tid
+      (the runtime also waits on the parent), and on the tasks
+      [sp_later tid] (SC_WaitNewTask). *)
   | SC_ForkTask :
       forall jr1 j jr2 jw g T n ov tid args rest t preds init_wait,
       head_newjob (j_body j) = Some (tid, args, rest) ->
       find_task T tid = Some t ->
-      preds = filter (fun p => negb (Nat.eqb p (j_tid j))) (t_preds t) ->
+      preds = t_preds t ->
       init_wait = map j_jid
                     (filter (fun jb => existsb (fun p => Nat.eqb (j_tid jb) p) preds)
                             (jr1 ++ jr2 ++ map fst jw)) ->
@@ -415,7 +437,7 @@ Inductive config_step : config -> event -> config -> Prop :=
                                   j_frame := j_frame j; j_lstate := j_lstate j;
                                   j_body := rest |} :: jr2;
            c_waiting := (mk_child n t args (merge (j_frame j) (j_lstate j) g),
-                         {| ws_jobs := init_wait; ws_tasks := [] |}) :: jw;
+                         {| ws_jobs := init_wait; ws_tasks := sp_later spec tid |}) :: jw;
            c_gstate := g; c_tasks := T; c_next := S n;
            c_over := upd_over ov n [] |}.
 

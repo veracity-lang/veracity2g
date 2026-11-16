@@ -395,8 +395,8 @@ Definition indep_s (a b : job) : Prop :=
     and of the order dependences): at each job p's first step, for p and
     every job y that has not started, each job a that precedes y in
     program order, has not started, and is related to y, is a job y
-    overtook or waits for, or does not exist yet while y still waits for
-    a task. *)
+    overtook or waits for, or y still waits for a task (whose jobs,
+    such as a, may not exist yet). *)
 Definition waits_at (p : job) (c : config) (post : list (job * config)) : Prop :=
   forall y, In y (all_jobs c) -> (j_jid y = j_jid p \/ In (j_jid y) (map (fun x => j_jid (fst x)) post)) ->
   forall a, In a (map fst post) -> before a y ->
@@ -404,8 +404,7 @@ Definition waits_at (p : job) (c : config) (post : list (job * config)) : Prop :
   (exists a0, In a0 (all_jobs c) /\ j_jid a0 = j_jid a /\
       (In (j_jid a) (c_over c (j_jid y)) \/
        exists w, In (y, w) (c_waiting c) /\ In (j_jid a) (ws_jobs w)))
-  \/ ((forall a0, In a0 (all_jobs c) -> j_jid a0 <> j_jid a) /\
-      exists w, In (y, w) (c_waiting c) /\ ws_tasks w <> []).
+  \/ (exists w, In (y, w) (c_waiting c) /\ ws_tasks w <> []).
 
 Definition waits_complete (B : list (job * config)) : Prop :=
   forall pre p c post, B = pre ++ (p, c) :: post -> waits_at p c post.
@@ -492,7 +491,7 @@ Proof.
     assert (Hd' : sp_dep spec y p = true \/ sp_dep spec p y = true)
       by (destruct Hd as [Hd | Hd]; [right | left]; exact Hd).
     destruct (Hwc0 p Hpc (or_introl eq_refl) y Hy Hb Hd')
-      as [[a0 [Ha0 [Ea Hw]]] | [_ [w [Hw _]]]];
+      as [[a0 [Ha0 [Ea Hw]]] | [w [Hw _]]];
       [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
     destruct Hw as [Ho | [w [Hw _]]]; [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
     assert (Ha0o : In a0 others) by (apply Hoth; [exact Ha0 | rewrite Ea; exact (Hnp y Hy)]).
@@ -517,7 +516,7 @@ Proof.
     assert (Hd' : sp_dep spec y p = true \/ sp_dep spec p y = true)
       by (destruct Hd as [Hd | Hd]; [right | left]; exact Hd).
     destruct (Hwc0 p Hpc (or_introl eq_refl) y Hy Hb Hd')
-      as [[a0 [Ha0 [Ea Hw]]] | [_ [w [Hw _]]]].
+      as [[a0 [Ha0 [Ea Hw]]] | [w [Hw _]]].
     + destruct Hw as [Ho | [w [Hw _]]]; [| exfalso; exact (running_not_waiting c p w Hfc Hp Hw)].
       assert (Ha0o : In a0 others) by (apply Hoth; [exact Ha0 | rewrite Ea; exact (Hnp y Hy)]).
       split; [exists a0; split; [exact Ha0o | split; [exact Ea | exact Ho]] |].
@@ -554,7 +553,7 @@ Proof.
     assert (Hb0 : before m y0) by (apply (before_jid m m y y0); [reflexivity | exact (eq_sym Ey) | exact Hmy]).
     assert (Hy0p : In (j_jid y0) (map (fun x => j_jid (fst x)) post)) by (rewrite Ey; exact (Hpost y Hy)).
     destruct (Hwc0 y0 Hy0 (or_intror Hy0p) m Hm Hb0 Hd0)
-      as [[m0 [Hm0 [Em Hw]]] | [_ [w [Hw Ht]]]].
+      as [[m0 [Hm0 [Em Hw]]] | [w [Hw Ht]]].
     + assert (Hm0o : In m0 others) by (apply Hoth; [exact Hm0 | rewrite Em; exact (Hnp m Hm)]).
       exists m0. split; [exact Em |]. destruct Hw as [Ho | [w [Hw Hj]]].
       * apply (cl_trans _ _ _ _ y0); [exact Cy | exact Hm0o | rewrite Em; exact Ho].

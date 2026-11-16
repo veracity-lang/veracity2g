@@ -186,7 +186,7 @@ Definition g_task : task_id := 2%nat.
     the sound answer here. *)
 Definition spec_cx (dep : bool) : sched_spec := {|
   sp_cond := fun t t' => if Nat.eqb t g_task && Nat.eqb t' f_task then Some φ_cx else None;
-  sp_dep := fun _ _ => dep |}.
+  sp_dep := fun _ _ => dep; sp_later := fun _ => [] |}.
 
 Definition job_f (jid : job_id) : job := {|
   j_jid := jid; j_tid := f_task; j_frame := frame cx_f;

@@ -406,7 +406,7 @@ Definition mot_locals (v : vertex) : list var :=
 
 Example mot_fork : forall s_gl,
   exists e cfg',
-  config_step {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => true |}
+  config_step {| sp_cond := fun _ _ => None; sp_dep := fun _ _ => true; sp_later := fun _ => [] |}
     {| c_running := [{| j_jid := 0%nat; j_tid := 0%nat; j_frame := [];
                         j_lstate := s_gl; j_body := CNewJob 1 ["size"] |}];
        c_waiting := []; c_gstate := s_gl;
