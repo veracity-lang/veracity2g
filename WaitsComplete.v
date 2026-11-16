@@ -9,7 +9,8 @@
       later ([sp_later]);
     - (H2) a job of a predecessor waited on only at the spawn, that
       precedes y and is related to it, is created before y.
-    (H2) is what the implementation's [order_spawners] provides. *)
+    Spawners.v derives (H2) from the shape of the task graph, which the
+    implementation's [order_spawners] and [spawners_ok] provide. *)
 
 From Stdlib Require Import Strings.String.
 From Stdlib Require Import Arith.Arith.

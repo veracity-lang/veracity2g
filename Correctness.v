@@ -48,6 +48,7 @@ Require Import Spawns.
 Require Import SpawnOrder.
 Require Import SpawnExec.
 Require Import WaitsComplete.
+Require Import Spawners.
 
 Open Scope string_scope.
 
@@ -340,6 +341,56 @@ Proof.
   intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
 Qed.
 
+(** As [main_theorem_po], with (H2) derived from the shape of the task
+    graph ([spawners_ok], Spawners.v): spawning is acyclic, and each
+    predecessor waited on at the spawn has the task's single spawner, along
+    a chain of serial spawners; or is above the task along single spawners,
+    with its own jobs created in program order; or is below it, while the
+    root spawns the task once.  The implementation checks this
+    ([Exe_pdg.spawners_ok]). *)
+Theorem main_theorem_spawners :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' B j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  trace spec cfg es cfg' -> terminal cfg' -> contiguous_f es -> ids_fresh cfg ->
+  blk_f spec [] cfg es cfg' B ->
+  let U := trace_jobs cfg es in
+  (forall L, preorder (forks_of es) j0 L ->
+     forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
+       find_task (c_tasks cfg) (j_tid y) = Some ty ->
+       reach (forks_of es) a y \/ In (j_tid a) (t_preds ty) \/ In (j_tid a) (sp_later spec (j_tid y))) ->
+  (exists rk, spawners_ok spec (c_tasks cfg) j0 rk) ->
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  fp_indep spec U ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB U Hpred [rk Hspw] Hncb Hcomm Htot Hsp Hdff.
+  assert (Hall : all_jobs cfg = [j0]) by (unfold all_jobs; rewrite Hr, Hw; reflexivity).
+  apply (main_theorem_po c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+           cfg es cfg' B j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hcont Hfresh HB);
+    [| exact Hncb | exact Hcomm | exact Htot | exact Hsp | exact Hdff].
+  intros L HL. split; [exact (Hpred L HL) |].
+  intros a k tk Ha Hk Hpo _ Htk Hu Hl.
+  exact (created_in_order spec cfg cfg' es j0 L Htr Hfresh Hall HL rk Hspw a k tk Ha Hk Hpo Htk Hu Hl).
+Qed.
+
 (** (D) as a decidable check on the tasks and the specification: the
     analysis declares two jobs independent only if their tasks pass
     [tdep_ok].  The initial job is the root task's. *)
@@ -546,6 +597,13 @@ Qed.
                      task ([created_by]), which WaitNewTask excludes.
                      [main_theorem_po] drops [before], its properties and
                      [waits_complete].
+    Spawners.v       (H2) from the shape of the task graph
+                     ([created_in_order]): the jobs of a serial task whose
+                     own jobs are created in program order wait, at their
+                     spawn, on the earlier ones until they are gone, so
+                     the children of the earlier ones are created first
+                     ([ord_of_cr], [cr_chain]).  [main_theorem_spawners]
+                     replaces (H2) by [spawners_ok].
 
     (D+) is not assumed, nor is it that independent jobs do not change
     each other's conditions: [main_theorem] derives both from disjoint
