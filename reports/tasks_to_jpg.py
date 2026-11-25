@@ -29,6 +29,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.transforms import Bbox
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Rectangle
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -100,12 +101,22 @@ def parse_tasks(output):
 
 # ---------------------------------------------------------------- drawing
 
-FS = 9                 # font size (pt)
+FS = 18                # font size (pt); override with --font-size
 CW = 0.6 * FS          # monospace char width (pt)
 LH = 1.3 * FS          # line height (pt)
-PAD = 8                # inner card padding (pt)
-GAP_X, GAP_Y = 170, 130  # gaps between cards (pt), room for edge labels
-LABEL_WRAP = 40         # wrap width for edge labels (chars)
+PAD = 0.9 * FS         # inner card padding (pt)
+GAP_X, GAP_Y = 110, 90   # minimum gaps between cards (pt), room for edge labels
+DPI = 200
+SHOW_TITLE = True
+SHOW_LEGEND = True
+
+
+def set_font_size(fs):
+    """Rescale the font-derived layout constants (gaps stay fixed, so a larger
+    font makes the text a larger share of the picture)."""
+    global FS, CW, LH, PAD
+    FS, CW, LH, PAD = fs, 0.6 * fs, 1.3 * fs, 0.9 * fs
+LABEL_WRAP = 30         # wrap width for edge labels (chars)
 RAD_CANDIDATES = (0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.7, -0.7)  # arrow curvatures to try
 
 COLORS = {
@@ -129,6 +140,18 @@ def card_lines(t):
     return lines
 
 
+def add_self_dep_lines(c, deps):
+    """Append a card's self-dependency as a footer inside the card, so the
+    self-loop label does not widen the figure."""
+    width = max([len(s) for s, _ in c["lines"]] + [24])
+    kind = "selfcond" if any(d["cond"] for d in deps) else "self"
+    text = "self: " + edge_label(deps, wrap=False)
+    wrapped = []
+    for para in text.split("\n"):
+        wrapped += textwrap.wrap(para, width, subsequent_indent="  ") or [""]
+    c["lines"] += [("", "meta")] + [(l, kind) for l in wrapped]
+
+
 def collect_edges(tasks):
     """{(src, dst): [dep, ...]} from deps_out, plus deps_in entries not mirrored there."""
     edges = {}
@@ -143,8 +166,13 @@ def collect_edges(tasks):
     return edges
 
 
-def edge_label(deps):
+def edge_label(deps, wrap=True):
     """Text for an edge: the variables carried, then any commute conditions."""
+    if not wrap:
+        vars_ = sorted({v.strip() for d in deps for v in d["vars"].split(";")
+                        if v.strip() and v.strip() != "[]"})
+        conds = ["commute: " + c for c in dict.fromkeys(d["cond"] for d in deps if d["cond"])]
+        return "\n".join(([", ".join(vars_)] if vars_ else []) + conds)
     parts = []
     vars_ = sorted({v.strip() for d in deps for v in d["vars"].split(";") if v.strip()
                     and v.strip() != "[]"})
@@ -220,6 +248,11 @@ def render(init, tasks, title, out_path):
     cards = ([init] if init else []) + tasks
     for c in cards:
         c["lines"] = card_lines(c)
+    edges = collect_edges(tasks)
+    for c in cards:
+        if (c["id"], c["id"]) in edges:
+            add_self_dep_lines(c, edges[(c["id"], c["id"])])
+    for c in cards:
         c["w"] = max([len(s) for s, _ in c["lines"]] + [24]) * CW + 2 * PAD
         c["h"] = (len(c["lines"]) + 1) * LH + 2 * PAD + 4  # +1 for header
 
@@ -234,11 +267,11 @@ def render(init, tasks, title, out_path):
 
     # Widen the horizontal gap so the widest edge label fits between cards.
     labels = [edge_label(d) for (src, dst), d in collect_edges(tasks).items() if src != dst]
-    gap_x = min(420, max([GAP_X] + [label_size(l)[0] + 30 for l in labels if l]))
+    gap_x = min(30 * FS, max([GAP_X] + [label_size(l)[0] + 30 for l in labels if l]))
 
     row_w = [sum(c["w"] for c in r) + gap_x * (len(r) - 1) for r in rows]
-    total_w = max(row_w + [400]) + 2 * gap_x
-    title_h = 3 * LH
+    total_w = max(row_w + [400]) + 2 * gap_x  # side room for self-loop labels; cropped on save
+    title_h = 3 * LH if SHOW_TITLE else LH
     y = title_h
     for r, rw in zip(rows, row_w):
         x = (total_w - rw) / 2
@@ -247,23 +280,24 @@ def render(init, tasks, title, out_path):
             c["x"], c["y"] = x, y   # top-left, y grows downward
             x += c["w"] + gap_x
         y += rh + GAP_Y
-    total_h = y - GAP_Y + LH * 4  # room for legend
+    total_h = y - GAP_Y + (LH * 4 if SHOW_LEGEND else LH)
 
-    fig = plt.figure(figsize=(total_w / 72, total_h / 72), dpi=150)
+    fig = plt.figure(figsize=(total_w / 72, total_h / 72), dpi=DPI)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, total_w)
     ax.set_ylim(total_h, 0)
     ax.axis("off")
 
-    ax.text(total_w / 2, LH * 1.5, title, ha="center", va="center",
-            fontsize=FS + 4, fontweight="bold")
+    if SHOW_TITLE:
+        ax.text(total_w / 2, LH * 1.5, title, ha="center", va="center",
+                fontsize=FS + 4, fontweight="bold")
 
     patches = {}
     for c in cards:
         dark, light = COLORS.get(c["label"], COLORS["Sequential"])
         box = FancyBboxPatch((c["x"], c["y"]), c["w"], c["h"],
                              boxstyle="round,pad=0,rounding_size=6",
-                             fc=light, ec=dark, lw=1.5, zorder=2)
+                             fc=light, ec=dark, lw=2, zorder=2)
         ax.add_patch(box)
         patches[c["id"]] = box
         ax.add_patch(Rectangle((c["x"], c["y"]), c["w"], LH + PAD,
@@ -279,6 +313,10 @@ def render(init, tasks, title, out_path):
                 style.update(color=LOCK_COLOR, fontweight="bold")
             elif kind == "meta":
                 style.update(color="#555555")
+            elif kind == "self":
+                style.update(color=EDGE_COLOR, style="italic")
+            elif kind == "selfcond":
+                style.update(color=COND_EDGE_COLOR, style="italic")
             ax.text(c["x"] + PAD, ty, s, **style)
             ty += LH
 
@@ -297,27 +335,23 @@ def render(init, tasks, title, out_path):
         a, b = patches[src], patches[dst]
         bbox = dict(boxstyle="round,pad=0.25", fc="white", ec=color, lw=0.6, alpha=0.95)
         if src == dst:
-            # self-loop on the card's right edge
-            x = a.get_x() + a.get_width()
-            y0 = a.get_y() + LH + PAD + 6
+            # small self-loop above the card's top-right corner; its label is
+            # the "self:" footer inside the card
+            x1 = a.get_x() + a.get_width() - PAD
+            x0 = x1 - 2.5 * LH
+            y0 = a.get_y()
             ax.add_patch(FancyArrowPatch(
-                (x, y0), (x, y0 + 2.2 * LH), arrowstyle="-|>", mutation_scale=12,
-                connectionstyle="arc3,rad=-1.6", lw=1.4, color=color,
+                (x0, y0), (x1, y0), arrowstyle="-|>", mutation_scale=18,
+                connectionstyle="arc3,rad=-0.9", lw=1.8, color=color,
                 linestyle="--" if new_job else "-", zorder=5))
-            if label:
-                lx, ly = x + 2.2 * LH + 4, y0 + 1.1 * LH
-                w, h = label_size(label)
-                taken.append((lx, ly - h / 2, lx + w, ly + h / 2))
-                ax.text(lx, ly, label, color=color, bbox=bbox,
-                        **dict(label_style, ha="left"))
             continue
         others = [p for k, p in patches.items() if k not in (src, dst)]
         rad = choose_rad(a, b, others)
         ca = (a.get_x() + a.get_width() / 2, a.get_y() + a.get_height() / 2)
         cb = (b.get_x() + b.get_width() / 2, b.get_y() + b.get_height() / 2)
         ax.add_patch(FancyArrowPatch(
-            ca, cb, patchA=a, patchB=b, arrowstyle="-|>", mutation_scale=14,
-            connectionstyle=f"arc3,rad={rad}", lw=1.6 if has_cond else 1.2,
+            ca, cb, patchA=a, patchB=b, arrowstyle="-|>", mutation_scale=20,
+            connectionstyle=f"arc3,rad={rad}", lw=2.2 if has_cond else 1.6,
             color=color, linestyle="--" if new_job else "-", zorder=1.5))
         if label:
             pts = [p for p in arc_points(a, b, rad)
@@ -341,11 +375,20 @@ def render(init, tasks, title, out_path):
     legend = ("legend:  solid = dependency    dashed = new job    "
               "orange = has commute condition    loop = self-dependency    dotted = spawn    "
               "red = synthesized lock")
-    ax.text(total_w / 2, total_h - LH * 1.5, legend, ha="center", va="center",
-            fontsize=FS - 1, color="#666666")
+    if SHOW_LEGEND:
+        ax.text(total_w / 2, total_h - LH * 1.5, legend, ha="center", va="center",
+                fontsize=FS - 1, color="#666666")
 
-    fig.savefig(out_path, format="jpg", dpi=150,
-                pil_kwargs={"quality": 92}, facecolor="white")
+    # Crop to what was actually drawn: the canvas is laid out with generous
+    # margins (for self-loop labels), which would otherwise shrink the text
+    # when the image is scaled to a column width.
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    extents = [art.get_window_extent(renderer) for art in ax.texts + ax.patches]
+    content = Bbox.union(extents).transformed(fig.dpi_scale_trans.inverted())
+    fig.savefig(out_path, dpi=DPI, bbox_inches=content.padded(0.1), pad_inches=0,
+                pil_kwargs={"quality": 95} if out_path.endswith(".jpg") else None,
+                facecolor="white")
     plt.close(fig)
 
 
@@ -375,6 +418,7 @@ def run_vcy(path, timeout):
 
 
 def main():
+    global DPI, SHOW_TITLE, SHOW_LEGEND
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("inputs", nargs="+", help=".vcy files and/or folders")
@@ -387,7 +431,17 @@ def main():
                     help="also save the raw --emit-tasks output next to each jpg")
     ap.add_argument("--timeout", type=int, default=120,
                     help="per-file timeout in seconds (default: 120)")
+    ap.add_argument("--font-size", type=float, default=FS,
+                    help=f"code font size in pt (default: {FS}); larger = more readable when scaled into a paper")
+    ap.add_argument("--dpi", type=int, default=DPI, help=f"output resolution (default: {DPI})")
+    ap.add_argument("--no-title", action="store_true", help="omit the file-name title")
+    ap.add_argument("--no-legend", action="store_true", help="omit the legend line")
+    ap.add_argument("--format", choices=["jpg", "png", "pdf"], default="jpg",
+                    help="output format (pdf is vector, best for LaTeX; default: jpg)")
     args = ap.parse_args()
+
+    set_font_size(args.font_size)
+    DPI, SHOW_TITLE, SHOW_LEGEND = args.dpi, not args.no_title, not args.no_legend
 
     if not os.path.exists(VCY):
         sys.exit(f"error: {VCY} not found — run `make` in the repo root first")
@@ -416,7 +470,7 @@ def main():
         if args.save_txt:
             with open(os.path.join(args.out_dir, name + ".txt"), "w") as fh:
                 fh.write(out)
-        jpg = os.path.join(args.out_dir, name + ".jpg")
+        jpg = os.path.join(args.out_dir, name + "." + args.format)
         render(init, tasks, rel, jpg)
         ok += 1
         print(f"[ OK ] {rel} -> {os.path.relpath(jpg)}  ({len(tasks)} tasks)")
