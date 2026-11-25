@@ -21,7 +21,10 @@
 
     Interleave.v replaces serializability by [over_atomic]: a job and a
     job it overtook do not run alongside each other; any other jobs may
-    interleave ([main_theorem_interleave]).
+    interleave ([main_theorem_interleave]).  [main_theorem_sync] assumes
+    only that the execution is equivalent to one satisfying [over_atomic]
+    ([sync_equiv]), as two-phase locking or optimistic concurrency
+    control provides.
 
     This file states the whole as [main_theorem], Part C up to program
     order as [program_order_main], Part B as [serializable], and
@@ -512,6 +515,61 @@ Proof.
   intros L' HL'. rewrite (preorder_unique _ _ _ _ HL' HL). exact (po_sorted L HndL).
 Qed.
 
+(** (S) as the synchronization layer guarantees it: the execution need
+    not itself satisfy [over_atomic], but it is equivalent to one that
+    does, i.e. a protocol such as two-phase locking or optimistic
+    concurrency control makes the steps of a job and a job it overtook
+    equivalent to running one entirely before the other.  Equivalent
+    means: an execution of the same program, from the same configuration,
+    that forks the same jobs and ends in the same shared state. *)
+Definition sync_equiv (spec : sched_spec) (cfg : config) (es : list event) (cfg' : config) : Prop :=
+  exists es' cfg'' B', trace spec cfg es' cfg'' /\ terminal cfg'' /\ c_gstate cfg'' = c_gstate cfg' /\
+    blk_f spec [] cfg es' cfg'' B' /\ over_atomic es' B' /\
+    forked es' = forked es /\ forks_of es' = forks_of es.
+
+(** [main_theorem_interleave] for executions that the synchronization
+    layer makes equivalent to ones satisfying [over_atomic]. *)
+Theorem main_theorem_sync :
+  forall (c : tcmd) (preds : vertex -> list task_id) (locals : vertex -> list var)
+         (spec : sched_spec) (G : is_global) (nb : task_id -> ncb) (X : list var),
+  (forall a a' b b', same a a' -> same b b' -> sp_dep spec a b = sp_dep spec a' b') ->
+  (forall t t' φ, sp_cond spec t t' = Some φ -> valid_entry G φ (nb t) (nb t')) ->
+  (forall tx ta tb φax φbx φba,
+     sp_cond spec ta tx = Some φax -> sp_cond spec tb tx = Some φbx ->
+     sp_cond spec tb ta = Some φba -> stable3 (nb tx) (nb ta) (nb tb) φax φbx φba) ->
+  NoDup (0%nat :: map fst (snd (build c))) ->
+  body_ok X (fst (build c)) ->
+  (forall w b, In (w, b) (snd (build c)) -> body_ok X b) ->
+  (forall w, incl (locals w) X) ->
+  forall cfg es cfg' j0 gs kids,
+  c_tasks cfg = to_tasks preds locals c ->
+  j_body j0 = fst (build c) -> j_frame j0 = [] ->
+  c_running cfg = [j0] -> c_waiting cfg = [] -> c_over cfg (j_jid j0) = [] ->
+  ids_fresh cfg -> sync_equiv spec cfg es cfg' ->
+  let U := trace_jobs cfg es in
+  (forall L, preorder (forks_of es) j0 L ->
+     forall a y ty, In a U -> In y U -> po L a y -> WaitsComplete.rel spec a y ->
+       find_task (c_tasks cfg) (j_tid y) = Some ty ->
+       reach (forks_of es) a y \/ In (j_tid a) (t_preds ty) \/ In (j_tid a) (sp_later spec (j_tid y))) ->
+  (exists rk, spawners_ok spec (c_tasks cfg) j0 rk) ->
+  (forall j t φ, In j U -> (sp_cond spec (j_tid j) t = Some φ \/ sp_cond spec t (j_tid j) = Some φ) ->
+     ncb_job j (nb (j_tid j))) ->
+  fp_indep spec U ->
+  (forall j g, In j U -> exists g' K, runs_sp (c_tasks cfg) [j] g g' K) ->
+  spawn_ok_all (c_tasks cfg) 0%nat ->
+  dfs_free (c_tasks cfg) j0 (c_gstate cfg) gs kids ->
+  exists σ, ⟨ erase c , c_gstate cfg ⟩ ↝* ⟨ SKIP , σ ⟩ /\ agree X (c_gstate cfg') σ.
+Proof.
+  intros c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+    cfg es cfg' j0 gs kids HT Hb0 Hf0 Hr Hw Ho Hfresh [es' [cfg'' [B' [Htr [Hterm [Eg [HB [Hil [Ef Efo]]]]]]]]]
+    U Hpred Hspw Hncb Hcomm Htot Hsp Hdff.
+  assert (EU : trace_jobs cfg es' = U) by (unfold U, trace_jobs; rewrite Ef; reflexivity).
+  rewrite <- Eg.
+  apply (main_theorem_interleave c preds locals spec G nb X Hds Hvalid Hstable Hnd Hok0 Hok Hlocx
+           cfg es' cfg'' B' j0 gs kids HT Hb0 Hf0 Hr Hw Ho Htr Hterm Hfresh HB Hil);
+    rewrite ?EU, ?Efo; assumption.
+Qed.
+
 (** The whole under the weakened (S), with (D) as the decidable check on
     tasks and the specification ([tdep_ok], as in [main_theorem_static]):
     what remains assumed about the dependence analysis is (H1) and that it
@@ -829,7 +887,9 @@ Qed.
                      ([quiet], Jobs.v).  [main_theorem_interleave] is
                      [main_theorem_spawners] under [over_atomic];
                      contiguous traces satisfy it
-                     ([contiguous_over_atomic]).  [spawn_cond_ok_allb]
+                     ([contiguous_over_atomic]).  [main_theorem_sync]
+                     needs only an equivalent execution that satisfies
+                     it ([sync_equiv]).  [spawn_cond_ok_allb]
                      checks (A1) for conditions, which the theorem no
                      longer needs.
 
