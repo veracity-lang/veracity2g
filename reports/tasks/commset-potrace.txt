@@ -5,7 +5,6 @@ spawns: [3, 2]
   int i = 1;
   int i_1 = 0;
   int i_2 = 0;
-  int j = 0;
 }
 
 === Task 1 (Doall) ===
@@ -18,9 +17,7 @@ deps_out: {from 1 [new job: false]: [] / commute_cond: [i_1,argv],[i_2,argv] => 
     string out_fn = "";
     string s = "";
     string temp = "";
-    mutex_lock(0);
-    j = 0;
-    mutex_unlock(0);
+    int j = 0;
     temp = "";
     in_fn = argv[i * 2];
     out_fn = argv[i * 2 + 1];
@@ -33,9 +30,7 @@ deps_out: {from 1 [new job: false]: [] / commute_cond: [i_1,argv],[i_2,argv] => 
       write(fout, temp);
       close(fin);
       close(fout);
-      mutex_lock(0);
       j = j + 1;
-      mutex_unlock(0);
     }
     s = "";
     temp = "";
@@ -45,8 +40,8 @@ deps_out: {from 1 [new job: false]: [] / commute_cond: [i_1,argv],[i_2,argv] => 
 }
 
 === Task 3 (Sequential) ===
-deps_in:  {from 1 [new job: false]: }
-deps_out: {from 1 [new job: true]: int i}
+deps_in:  {from 1 [new job: false]:  AND from 3 [new job: false]: int i}
+deps_out: {from 1 [new job: true]: int i AND from 3 [new job: false]: int i}
 {
   while (i <= (argc - 1) / 2) {
     SendDep(1, int
