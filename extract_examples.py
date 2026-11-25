@@ -80,7 +80,7 @@ JOBGEN = [
     ("jobgen:inline", r"Inlining $\newJob$ statements."),
     ("jobgen:faithful", r"Faithfulness (Lemma~\ref{lem:faithful-outline}). The lemma \texttt{recon\_inlines} generalizes the statement to any vertex and any task table containing the generated tasks."),
     ("jobgen:example", r"The running example: \mkJobGenProg{} produces the tasks of Fig.~\ref{fig:jobgenprog}."),
-    ("jobgen:figex", r"Fig.~\ref{fig:reconstruct-ex}."),
+    ("jobgen:figex", r"The AST reconstruction example of Sec.~\ref{sec:analysis}."),
 ]
 
 parts = []
