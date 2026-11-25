@@ -69,9 +69,9 @@ EXAMPLES = [
     ("example:sec4", r"Sec.~\ref{sec:ncb}, NCB syntax example, and why the earlier version violated (W1)."),
     ("example:scopes", r"Fig.~\ref{fig:scopes}."),
     ("example:scopesgen", r"Fig.~\ref{fig:scopes-gen}, with $In_\nblock{f}$ and $In_\nblock{g}$."),
-    ("example:k", r"Why (W2) is needed (Apx.~\ref{apx:in-vars})."),
+    ("example:k", r"Why (W2) is needed (Sec.~\ref{sec:in-vars})."),
     # overtaking rule (paused): ("example:stable", r"Ex.~\ref{ex:motivation} is valid in both orientations and stable: all eight triples of $\nblock{f}$ and $\nblock{g}$ (Def.~\ref{def:stable}). \texttt{cond\_swap} exchanges the roles of the two NCBs in a condition."),
-    ("example:pq", r"Fig.~\ref{fig:psdswp} (Apx.~\ref{apx:model}). The mechanization shows that the entry is \emph{not} sound as written, because \code{q} is declared outside $\nblock{f}$ and written by both instances. Declaring \code{q} inside $\nblock{f}$ makes the instances commute for all rows."),
+    ("example:pq", r"Fig.~\ref{fig:psdswp} (Sec.~\ref{sec:execution_model}). The mechanization shows that the entry is \emph{not} sound as written, because \code{q} is declared outside $\nblock{f}$ and written by both instances. Declaring \code{q} inside $\nblock{f}$ makes the instances commute for all rows."),
 ]
 
 JOBGEN = [
@@ -112,7 +112,7 @@ for key, text in EXAMPLES:
     parts.append("\\smallskip\\noindent\\claudeAdd{%s}\n%s" % (text, listing(R[key])))
 
 parts.append("\\subsection{\\claudeAdd{ReconstructAST and faithfulness}}\n")
-parts.append("\\claudeAdd{We mechanize \\textproc{ReconstructAST} and \\mkJobGenProg{} (Sec.~\\ref{sec:analysis}, Apx.~\\ref{apx:Job-Gen}) and prove Lemma~\\ref{lem:faithful-outline}: inlining the job-generating program gives back the original program. The parallelization graph is given as an annotation of the AST, assigning each statement to a vertex; task ids are vertex ids. The graph is well-formed when no vertex is carved out twice. Because NCB wrappers stay in the task bodies, inlining yields the original program exactly. In the execution model (\\texttt{Jobs.v}), {\\sc ForkTask} executes the generated $\\newJob$ statements.}\n")
+parts.append("\\claudeAdd{We mechanize \\textproc{ReconstructAST} and \\mkJobGenProg{} (Sec.~\\ref{sec:analysis}) and prove Lemma~\\ref{lem:faithful-outline}: inlining the job-generating program gives back the original program. The parallelization graph is given as an annotation of the AST, assigning each statement to a vertex; task ids are vertex ids. The graph is well-formed when no vertex is carved out twice. Because NCB wrappers stay in the task bodies, inlining yields the original program exactly. In the execution model (\\texttt{Jobs.v}), {\\sc ForkTask} executes the generated $\\newJob$ statements.}\n")
 for key, text in JOBGEN:
     parts.append("\\smallskip\\noindent\\claudeAdd{%s}\n%s" % (text, listing(R[key])))
 
