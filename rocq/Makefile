@@ -81,8 +81,13 @@ Canonical.vo: Canonical.v Language.vo Commutativity.vo Jobs.vo Linearization.vo 
 ProgramOrder.vo: ProgramOrder.v Language.vo Commutativity.vo Jobs.vo Linearization.vo Stability.vo Overtake.vo Canonical.vo
 	$(COQC) $<
 
-# The paper appendix listing the mechanized examples (../popl27/rocq-examples.tex).
+# The paper appendix listing the mechanized examples, written to
+# popl27/rocq-examples.tex of the global-commutativity repository, which must
+# be a sibling of this repository.
+PAPER_DIR := ../../global-commutativity/popl27
+
 appendix: Examples.v JobGen.v
+	@test -d $(PAPER_DIR) || { echo "make appendix: $(PAPER_DIR) not found; global-commutativity must be a sibling of this repository" >&2; exit 1; }
 	python3 extract_examples.py
 
 clean:

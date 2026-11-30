@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate ../popl27/rocq-examples.tex from the BEGIN/END regions of the
+"""Generate popl27/rocq-examples.tex of the global-commutativity repository,
+which must be a sibling of this repository, from the BEGIN/END regions of the
 Rocq sources, so that the paper's appendix shows the mechanized examples
 verbatim.  Run from this directory (or via `make appendix`)."""
 
@@ -8,7 +9,11 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "popl27", "rocq-examples.tex")
+PAPER = os.path.join(HERE, "..", "..", "global-commutativity", "popl27")
+OUT = os.path.join(PAPER, "rocq-examples.tex")
+if not os.path.isdir(PAPER):
+    sys.exit("extract_examples.py: %s not found; global-commutativity must be "
+             "a sibling of this repository" % os.path.normpath(PAPER))
 
 # Listings use mathescape: $...$ in the code is typeset as math.
 UNICODE = {
