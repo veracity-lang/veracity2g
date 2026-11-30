@@ -10,7 +10,7 @@
 # Usually invoked via:  make test   (or make test-all for --all)
 # --all also runs the loop-unroll and loop-abstract checks and
 # benchmarks/tests/{loops,models,prepost,movers,invariants} and
-# benchmarks/{verify,inferred} (formerly test.sh), which takes minutes.
+# benchmarks/legacy/{verify,inferred} (formerly test.sh), which takes minutes.
 # Set VCY=/path/to/binary to test a binary other than ./vcy.
 #
 # Exit code: 0 if all tests pass, 1 if any fail.
@@ -760,8 +760,8 @@ if [[ -x /usr/local/bin/cvc5 || -x /usr/bin/cvc5 || -x /opt/homebrew/bin/cvc5 ]]
         run_loop_abs "la counter-read"   "$LA/counter-read.vcy"   nofire
 
         echo ""
-        echo "=== benchmarks/verify (vcy verify --prover cvc5) ==="
-        for f in "$REPO_ROOT"/benchmarks/verify/*.vcy; do
+        echo "=== benchmarks/legacy/verify (vcy verify --prover cvc5) ==="
+        for f in "$REPO_ROOT"/benchmarks/legacy/verify/*.vcy; do
             f="benchmarks/${f#"$REPO_ROOT"/benchmarks/}"
             case "$f" in
                 # The condition `true` is wrong: the decrement is guarded on c > 0.
@@ -819,15 +819,15 @@ if [[ -x /usr/local/bin/cvc5 || -x /usr/bin/cvc5 || -x /opt/homebrew/bin/cvc5 ]]
         done
 
         echo ""
-        echo "=== benchmarks/inferred (vcy infer --prover cvc5) ==="
-        for f in "$REPO_ROOT"/benchmarks/inferred/*.vcy; do
+        echo "=== benchmarks/legacy/inferred (vcy infer --prover cvc5) ==="
+        for f in "$REPO_ROOT"/benchmarks/legacy/inferred/*.vcy; do
             f="benchmarks/${f#"$REPO_ROOT"/benchmarks/}"
             [[ "$f" == *tmp.vcy ]] && continue
             run_exit "$f" "$VCY" infer "$f" --prover cvc5
         done
     else
         echo ""
-        echo "=== loop-unroll, loop-abstract, benchmarks/{verify,loops,models,prepost,movers,invariants,inferred}: skipped (run make test-all) ==="
+        echo "=== loop-unroll, loop-abstract, benchmarks/legacy/{verify,inferred}, benchmarks/tests/{loops,models,prepost,movers,invariants}: skipped (run make test-all) ==="
     fi
 else
     echo "  SKIP  cvc5 not found in /usr/local/bin, /usr/bin or /opt/homebrew/bin"

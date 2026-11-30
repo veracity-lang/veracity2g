@@ -100,7 +100,7 @@ let test_infer_has_methods _ =
 
 let test_verify_even_odd _ =
   assert_ok "verify even-odd.vcy"
-    (Veracity.verify (Veracity.File (bench "benchmarks/verify/even-odd.vcy")))
+    (Veracity.verify (Veracity.File (bench "benchmarks/legacy/verify/even-odd.vcy")))
 
 (* ------------------------------------------------------------------ havoc guard *)
 

@@ -525,8 +525,8 @@ parallelized. Each row maps to these files:
 | `commset-md5` | `benchmarks/ncb/commset.vcy` |
 | `commset-kmeans` | `benchmarks/ncb/commset-kmeans.vcy` |
 | `commset-potrace` | `benchmarks/ncb/commset-potrace.vcy` |
-| `vcy-nested` | `benchmarks/inferred/nested.vcy` |
-| `vcy-crowd` | `benchmarks/manual/crowdfund.vcy` |
+| `vcy-nested` | `benchmarks/legacy/inferred/nested.vcy` |
+| `vcy-crowd` | `benchmarks/legacy/manual/crowdfund.vcy` |
 | 24 more `vcy-*` | `benchmarks/ncb/veracity/<program>.vcy`, all except `dihedral` and `ht-fizz-buzz` |
 | `motivation` | `benchmarks/ncb/motivation.vcy` |
 | `simple-io` | `benchmarks/ncb/simple-io.vcy` |
@@ -611,7 +611,7 @@ Examples:
 
 ```bash
 ./vcy infer benchmarks/tests/prepost/pre.vcy --prover cvc5
-./vcy verify benchmarks/verify/even-odd.vcy --prover cvc5
+./vcy verify benchmarks/legacy/verify/even-odd.vcy --prover cvc5
 ./vcy verify benchmarks/tests/loops/scan.vcy --prover cvc5
 ./vcy invariants benchmarks/tests/invariants/inc.vcy --prover cvc5
 ./vcy assertions benchmarks/archive/vcgen/assert.vcy --prover cvc5
@@ -683,7 +683,7 @@ execution orders produce different final states.
 | Path                                           | Contents                                             |
 | ---------------------------------------------- | ---------------------------------------------------- |
 | `benchmarks/ncb/`                              | NCB programs                                         |
-| `benchmarks/inferred/`, `verify/`, `manual/`, … | Original Veracity benchmarks                        |
+| `benchmarks/legacy/`                           | Original Veracity benchmarks (`inferred/`, `inferred_loops/`, `verify/`, `manual/`) |
 | `benchmarks/tests/`                            | Test-only programs (lock synthesis, overtake, loops, …) |
 | `benchmarks/archive/`                          | Programs no script runs                              |
 | `scripts/`                                     | Test and task-generation scripts                     |

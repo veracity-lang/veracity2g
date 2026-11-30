@@ -9,11 +9,11 @@ make          # build everything → installs ./vcy
 make clean    # remove build artifacts
 ```
 
-The top-level `Makefile` runs `cd src && dune build` and installs `src/_build/default/run.exe` as `./vcy`. `make test` runs `scripts/run_tests.sh` (DSWP interp runs, lock synthesis, and NCB verify benchmarks). `make test-all` runs `scripts/run_tests.sh --all`, which adds the `loop-unroll` and `loop-abstract` checks and the slow suites formerly in `test.sh`: `benchmarks/tests/{loops,models,prepost,movers,invariants}` and `benchmarks/{verify,inferred}`. Benchmarks in those directories, in `benchmarks/tests/loop-unroll` and `benchmarks/tests/loop-abstract`, and in `benchmarks/manual` and `benchmarks/archive/`, must never run under plain `make test`; add them to the `--all` section only.
+The top-level `Makefile` runs `cd src && dune build` and installs `src/_build/default/run.exe` as `./vcy`. `make test` runs `scripts/run_tests.sh` (DSWP interp runs, lock synthesis, and NCB verify benchmarks). `make test-all` runs `scripts/run_tests.sh --all`, which adds the `loop-unroll` and `loop-abstract` checks and the slow suites formerly in `test.sh`: `benchmarks/tests/{loops,models,prepost,movers,invariants}` and `benchmarks/legacy/{verify,inferred}`. Benchmarks in those directories, in `benchmarks/tests/loop-unroll` and `benchmarks/tests/loop-abstract`, and in `benchmarks/legacy/manual` and `benchmarks/archive/`, must never run under plain `make test`; add them to the `--all` section only.
 
 ### Benchmark layout
 
-`benchmarks/` holds the programs the paper and `reports/*.py` use (`ncb/`, `inferred/`, `inference_output/`, `inferred_loops/`, `verify/`, `manual/`, `io/`). `benchmarks/tests/` holds programs that only the test harness (`scripts/run_tests.sh`, `src/test/api_test.ml`) uses; the NCB regression programs that were `benchmarks/ncb/test/` are `benchmarks/tests/ncb/`. `benchmarks/archive/` holds programs nothing runs (`pre_post`, `qref`, `quotients`, `rhl`, `vcgen`, and the old `global_commutativity/` leftovers). A new test fixture goes in `benchmarks/tests/`; a program a report script reads stays in `benchmarks/`, even if the harness also runs it.
+`benchmarks/` holds the programs the paper and `reports/*.py` use: `ncb/`, `inference_output/`, and under `legacy/` the original Veracity benchmarks (`legacy/inferred/`, `legacy/inferred_loops/`, `legacy/verify/`, `legacy/manual/`). `benchmarks/tests/` holds programs that only the test harness (`scripts/run_tests.sh`, `src/test/api_test.ml`) uses; the NCB regression programs that were `benchmarks/ncb/test/` are `benchmarks/tests/ncb/`. `benchmarks/archive/` holds programs nothing runs (`pre_post`, `qref`, `quotients`, `rhl`, `vcgen`, and the old `global_commutativity/` leftovers). A new test fixture goes in `benchmarks/tests/`; a program a report script reads stays in `benchmarks/`, even if the harness also runs it.
 
 ## Tests
 
@@ -25,8 +25,8 @@ make test-all  # scripts/run_tests.sh --all (adds loop-unroll, loop-abstract, ve
 Requires `cvc5` on `$PATH`. Individual benchmark suites can be run manually:
 
 ```bash
-./vcy infer benchmarks/inferred/counter.vcy --prover cvc5
-./vcy verify benchmarks/verify/even-odd.vcy --prover cvc5
+./vcy infer benchmarks/legacy/inferred/counter.vcy --prover cvc5
+./vcy verify benchmarks/legacy/verify/even-odd.vcy --prover cvc5
 ```
 
 OUnit2 tests only (no benchmark files needed):
@@ -41,7 +41,7 @@ Everything a run writes goes under `./veracity_output/run_NNNN/` (with a `latest
 
 Veracity in turn hands each commute a subdirectory (`commute_NNNN/`) and points Servois2 at it via `Servois2.Util.output_dir`, so the Servois2 queries for a commute land beside the report that describes it. Note `Analyze.phi_of_blocks` allocates that subdir *before* calling `compile_blocks_to_spec`, which writes `veracity_spec.smt` through `Servois2.Util.outfile` — allocate later and the spec escapes into a stray `servois2_output/` tree.
 
-DSWP dot files (`pdg.dot`, `dag-scc.dot`, `merged-dag-scc*.dot`, `tasks.dot`) land in the run directory via `Exe_pdg.dot_out_path`: the session directory when `--html` set `Exe_pdg.output_dir`, otherwise the run directory resolved on first use (so a plain `--dswp` run also gets a `run_NNNN/`). The exception is `/tmp/autogen_tasks.c` from `--codegen`, which `taskparallel/Makefile` reads from there.
+DSWP dot files (`pdg.dot`, `dag-scc.dot`, `merged-dag-scc*.dot`, `tasks.dot`) land in the run directory via `Exe_pdg.dot_out_path`: the session directory when `--html` set `Exe_pdg.output_dir`, otherwise the run directory resolved on first use (so a plain `--2g` run also gets a `run_NNNN/`). The exception is `/tmp/autogen_tasks.c` from `--codegen`, which `taskparallel/Makefile` reads from there.
 
 The shared mechanism is `Servois2.Rundir` (`src/servois2/src/rundir.ml`); the root cell for this layer is `Util.output_root`. Each run also writes a `manifest.json` (tool, input, args, result, artifacts, children) using the same schema as the layers above and below.
 

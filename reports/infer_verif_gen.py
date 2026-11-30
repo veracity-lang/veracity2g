@@ -57,12 +57,12 @@ class VcyError(Exception):
 
 benchmark_dir = vcy_dir + 'benchmarks/'
 
-infer_dir        = benchmark_dir + 'inferred/'
+infer_dir        = benchmark_dir + 'legacy/inferred/'
 infer_slow_dir   = infer_dir + 'slow/'
-infer_loop_dir   = benchmark_dir + 'inferred_loops/'
-infer_manual_dir = benchmark_dir + 'manual/'
+infer_loop_dir   = benchmark_dir + 'legacy/inferred_loops/'
+infer_manual_dir = benchmark_dir + 'legacy/manual/'
 output_dir       = benchmark_dir + 'inference_output/'
-verif_dir       = benchmark_dir + 'verify/'
+verif_dir       = benchmark_dir + 'legacy/verify/'
 
 def files_in_dir(d):
     return [

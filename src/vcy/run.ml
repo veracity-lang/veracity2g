@@ -160,7 +160,8 @@ module RunInterp : Runner = struct
     ; "--very-verbose", Arg.Set Servois2.Util.very_verbose, " Very verbose output and print smt query files"
     ; "--prover", Arg.Set_string prover_name, "<name> Use a particular prover (default: CVC5)"
     ; "--timeout", Arg.Float (fun f -> timeout := Some f), "<name> Set timeout for servois2 queries"
-    ; "--dswp", Arg.Set dswp_mode, " Enable PS-DSWP Interpretation"
+    ; "--2g",   Arg.Set dswp_mode, " Enable PS-DSWP Interpretation"
+    ; "--dswp", Arg.Set dswp_mode, " Same as --2g"
     ; "--threads", Arg.Int (fun i -> Interp.pool_size := i), " Set number of threads for DSWP mode (default: 8)"
     ; "--atomic-overtaking", Arg.Set Interp.atomic_overtaking, " In DSWP mode, run a job and each job it overtook one at a time, not alongside each other"
     ; "--overtake", Arg.Symbol (List.map fst Overtake.rule_names, Overtake.set_rule), " In DSWP mode, when a job may skip an earlier job whose condition holds (default hybrid-locked; any is the old, unsound scheduler; see src/vcy/overtake.ml)"
@@ -168,8 +169,8 @@ module RunInterp : Runner = struct
     ; "--overtake-waiting-only", Arg.Unit (fun () -> Overtake.set_rule "not-started"), " Same as --overtake not-started"
     ; "--job-stats", Arg.Set Interp.job_stats_flag, " Print the number of DSWP jobs and their average execution time, pure and with dependency waits, to stderr"
     ; "--synthesize-locks", Arg.Set synthesize_locks, " Synthesize fine-grained mutex_lock/unlock in named commutative blocks"
-    ; "--emit-tasks", Arg.Set emit_tasks, " Print DSWP task bodies (requires --dswp) and exit without running"
-    ; "--html",     Arg.Unit (fun () -> generate_html := true), " Generate HTML report of DSWP analysis in ./veracity_output/run_NNNN/ (requires --dswp)"
+    ; "--emit-tasks", Arg.Set emit_tasks, " Print DSWP task bodies (requires --2g) and exit without running"
+    ; "--html",     Arg.Unit (fun () -> generate_html := true), " Generate HTML report of DSWP analysis in ./veracity_output/run_NNNN/ (requires --2g)"
     ; "--htmlopen", Arg.Unit (fun () -> generate_html := true; open_html := true), " Like --html, but also opens the report in the browser"
     ; "--out-dir",  Arg.String (fun d -> Util.output_root := Some d), "<dir> Write this run's output to <dir> instead of ./veracity_output/run_NNNN/"
     ] |>
@@ -218,7 +219,7 @@ module RunInterp : Runner = struct
         Interp.synthesize_locks_flag := true;
       Random.self_init ();
 
-      (* When --dswp --html: allocate the run dir now so dot files land there. *)
+      (* When --2g --html: allocate the run dir now so dot files land there. *)
       let dswp_sdir =
         if !dswp_mode && !generate_html then begin
           let sdir = Html_output.create_session_dir () in

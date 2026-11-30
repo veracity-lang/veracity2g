@@ -15,8 +15,8 @@ os.chdir(os.path.dirname(sys.argv[0]))
 verbose = '--verbose' in sys.argv
 
 vcy_exe = '../veracity/src/vcy.exe'
-infer_dir = 'benchmarks/inferred/'
-infer_loop_dir = 'benchmarks/inferred_loops/'
+infer_dir = 'benchmarks/legacy/inferred/'
+infer_loop_dir = 'benchmarks/legacy/inferred_loops/'
 output_dir = 'benchmarks/inference_output/'
 
 class VcyError(Exception):

@@ -50,16 +50,16 @@ def geo_mean(values):
 # Program name, followed by any command line arguments
 benchmarks : List[Benchmark] = [
     # ("bench/manuals/speedup_test.vcy", lambda n : [str(n)]),
-    ("benchmarks/manual/dihedral.vcy", lambda n : [str(n), str(3), str(1), str(n//2), str(0)]),
-    ("benchmarks/manual/ht-fizz-buzz.vcy", lambda n : [str(n)]),
+    ("benchmarks/legacy/manual/dihedral.vcy", lambda n : [str(n), str(3), str(1), str(n//2), str(0)]),
+    ("benchmarks/legacy/manual/ht-fizz-buzz.vcy", lambda n : [str(n)]),
     # ("bench/manuals/ht1_naive.vcy", lambda n : [str(n)]),
     # ("bench/manuals/snapshot-counter.vcy", lambda n : [str(n//2)]),
     # ("bench/manuals/nontrivial-interference.vcy", lambda n : [str(2*n//3)]),
-    # ("benchmarks/manual/ht4x.vcy", lambda n : [str(n)]),
+    # ("benchmarks/legacy/manual/ht4x.vcy", lambda n : [str(n)]),
     # ("bench/manuals/ht4x_naive.vcy", lambda n : [str(n)]),
     
     ("benchmarks/inference_output/array-disjoint.vcy", lambda n : [str(n), str(1), str(2), str(3), str(4)]),
-    ("benchmarks/verify/array1.vcy", lambda n : [str(n), str(1), str(2)]),
+    ("benchmarks/legacy/verify/array1.vcy", lambda n : [str(n), str(1), str(2)]),
     ("benchmarks/inference_output/array2.vcy", lambda n : [str(n), str(1)]),
     ("benchmarks/inference_output/basic-matrix.vcy", lambda n : [str(n), str(1), str(0), str(3)]),
     #("benchmarks/inference_output/commute1.vcy", lambda n : [str(n)]),
@@ -69,13 +69,13 @@ benchmarks : List[Benchmark] = [
     ("benchmarks/inference_output/counter-busywait.vcy", lambda n : [str(n)]),
     ("benchmarks/inference_output/counter-busy-asym.vcy", lambda n : [str(n)]),
     ("benchmarks/inference_output/dot-product.vcy", lambda n : [str(n), str(1), str(2), str(3), str(4)]),
-    ("benchmarks/verify/even-odd.vcy", lambda n : [str(n), str(69), str(42)]),
+    ("benchmarks/legacy/verify/even-odd.vcy", lambda n : [str(n), str(69), str(42)]),
     ("benchmarks/inference_output/ht-add-put.vcy", lambda n : [str(n), str(1), str(2), str(2)]),
     ("benchmarks/inference_output/ht-cond-mem-get.vcy", lambda n : [str(n), str(1), str(2), str(3)]),
     ("benchmarks/inference_output/ht-cond-size-get.vcy", lambda n : [str(n), str(1), str(2)]),
     ("benchmarks/inference_output/ht-simple.vcy", lambda n : [str(n), str(1), str(2), str(3), str(4), str(5), str(6)]),
-    ("benchmarks/verify/linear-bool.vcy", lambda n : [str(n), str(3), str(42)]),
-    ("benchmarks/verify/linear-cond.vcy", lambda n : [str(n), str(1), str(2), str(3)]),
+    ("benchmarks/legacy/verify/linear-bool.vcy", lambda n : [str(n), str(3), str(42)]),
+    ("benchmarks/legacy/verify/linear-cond.vcy", lambda n : [str(n), str(1), str(2), str(3)]),
     ("benchmarks/inference_output/linear.vcy", lambda n : [str(n)]),
     ("benchmarks/inference_output/load-balancing.vcy", lambda n : [str(n//4)]),
     ("benchmarks/inference_output/loop-disjoint.vcy", lambda n : [str(n//2), str(n//2)]),
@@ -83,7 +83,7 @@ benchmarks : List[Benchmark] = [
     ("benchmarks/inference_output/loop-simple.vcy", lambda n : [str(n//2), str(n//2)]),
     ("benchmarks/inference_output/calc.vcy", lambda n : [str(n), str(1), str(2), str(1)]),
     ("benchmarks/inference_output/matrix.vcy", lambda n : [str(n), str(1), str(0), str(2)]), # TODO: Inference times out with valid condition
-    # ("benchmarks/manual/parity.vcy", lambda n : [str(n), str(4)]), # TODO: Can't infer
+    # ("benchmarks/legacy/manual/parity.vcy", lambda n : [str(n), str(4)]), # TODO: Can't infer
     # ("benchmarks/inference_output/simple.vcy", lambda n : [str(n), str(1), str(2), str(3), str(4), str(5)]),
     ("benchmarks/inference_output/locked/simple.vcy", lambda n : [str(n), str(1), str(2), str(3), str(4), str(5)]),
     ("benchmarks/inference_output/nested-counter.vcy", lambda n : [str(n)]),
@@ -91,9 +91,9 @@ benchmarks : List[Benchmark] = [
     ("benchmarks/inference_output/dict.vcy", lambda n : [str(n)]),
     ("benchmarks/inference_output/nested.vcy", lambda n : [str(n)]),
 
-    ("benchmarks/verify/calc.vcy", lambda n : [str(n), str(1), str(2), str(3)]),
-    ("benchmarks/verify/loop-amt.vcy", lambda n : [str(n), str(1)]),
-    ("benchmarks/verify/nested-counter.vcy", lambda n : [str(n)]),
+    ("benchmarks/legacy/verify/calc.vcy", lambda n : [str(n), str(1), str(2), str(3)]),
+    ("benchmarks/legacy/verify/loop-amt.vcy", lambda n : [str(n), str(1)]),
+    ("benchmarks/legacy/verify/nested-counter.vcy", lambda n : [str(n)]),
 ]
 
 #    ("benchmarks/inference_output/overview-matrix.vcy", lambda n : [str(n)]),

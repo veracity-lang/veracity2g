@@ -158,7 +158,7 @@ As with `infer`, programs containing `havoc` without `use_ae = true` return an e
 
 ```ocaml
 let opts = { Veracity.default_options with prover = `CVC5 } in
-match Veracity.verify ~opts (Veracity.File "benchmarks/verify/even-odd.vcy") with
+match Veracity.verify ~opts (Veracity.File "benchmarks/legacy/verify/even-odd.vcy") with
 | Ok ((), _) -> ()
 | Error (Veracity.VerifyError msg) -> Printf.eprintf "Verify error: %s\n" msg
 | Error _ -> assert false
