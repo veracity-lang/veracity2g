@@ -14,3 +14,14 @@ servois2_output/
 # build outputs installed by make
 /vcy
 /src/run.exe
+
+# Rocq build outputs
+rocq/*.vo
+rocq/*.vok
+rocq/*.vos
+rocq/*.glob
+rocq/.*.aux
+rocq/.lia.cache
+rocq/.nia.cache
+rocq/Makefile.rocq*
+rocq/.Makefile.rocq.d

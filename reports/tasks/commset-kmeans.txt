@@ -1,5 +1,5 @@
 === Init Task ===
-spawns: [5, 1, 4]
+spawns: [2, 1, 5]
 {
   int n = int_of_string(argv[1]);
   int nThreads = 8;
@@ -18,9 +18,9 @@ spawns: [5, 1, 4]
   int index = 0;
 }
 
-=== Task 3 (Doall) ===
-deps_in:  {from 1 [new job: true]: int j AND from 2 [new job: true]: int j AND from 3 [new job: false]: [] / commute_cond: [j_2,indices],[j_1,indices] => true AND from 5 [new job: false]: int[] new_centers;int[] new_centers_len}
-deps_out: {from 3 [new job: false]: [] / commute_cond: [j_1,indices],[j_2,indices] => true}
+=== Task 4 (Doall) ===
+deps_in:  {from 1 [new job: true]: int j AND from 2 [new job: false]: int[] new_centers;int[] new_centers_len AND from 3 [new job: true]: int j AND from 4 [new job: false]: [] / commute_cond: [j_2,indices],[j_1,indices] => true}
+deps_out: {from 4 [new job: false]: [] / commute_cond: [j_1,indices],[j_2,indices] => true}
 {
   work(j,
   indices){
@@ -30,7 +30,7 @@ deps_out: {from 3 [new job: false]: [] / commute_cond: [j_1,indices],[j_2,indice
     new_centers_len[index] = new_centers_len[index] + 1;
     mutex_unlock(1);
     k = 0;
-    while (k < nFeatures) {
+    while (k < 100) {
       mutex_lock(2);
       new_centers[k] = new_centers[k] + 1;
       mutex_unlock(2);
@@ -40,32 +40,34 @@ deps_out: {from 3 [new job: false]: [] / commute_cond: [j_1,indices],[j_2,indice
   }
 }
 
-=== Task 2 (Doall) ===
-deps_in:  {from 1 [new job: true]: int j}
-deps_out: {from 3 [new job: true]: int j}
+=== Task 1 (Sequential) ===
+deps_in:  {from 1 [new job: false]: int i;int j}
+deps_out: {from 1 [new job: false]: int i;int j AND from 3 [new job: true]: int j AND from 4 [new job: true]: int j}
 {
-  while (j < nThreads) {
+  while (i < nloops) {
+    j = 0;
     SendDep(3, int
     j)
-    j = j + 1;
+    i = i + 1;
   }
   SendEOP(3)
 }
 
-=== Task 1 (Sequential) ===
-deps_out: {from 2 [new job: true]: int j AND from 3 [new job: true]: int j}
+=== Task 3 (Doall) ===
+deps_in:  {from 1 [new job: true]: int j AND from 3 [new job: false]: int j}
+deps_out: {from 3 [new job: false]: int j AND from 4 [new job: true]: int j}
 {
-  while (i < nloops) {
-    j = 0;
-    SendDep(2, int
+  while (j < nThreads) {
+    SendDep(4, int
     j)
-    i = i + 1;
+    j = j + 1;
   }
-  SendEOP(2)
+  SendEOP(4)
 }
 
-=== Task 5 (Sequential) ===
-deps_out: {from 3 [new job: false]: int[] new_centers;int[] new_centers_len}
+=== Task 2 (Sequential) ===
+deps_in:  {from 2 [new job: false]: int z;int[] new_centers;int[] new_centers_len}
+deps_out: {from 2 [new job: false]: int z;int[] new_centers;int[] new_centers_len AND from 4 [new job: false]: int[] new_centers;int[] new_centers_len}
 {
   while (z < 1000) {
     mutex_lock(0);
@@ -78,7 +80,7 @@ deps_out: {from 3 [new job: false]: int[] new_centers;int[] new_centers_len}
   }
 }
 
-=== Task 4 (Sequential) ===
+=== Task 5 (Sequential) ===
 {
   return 0;
 }

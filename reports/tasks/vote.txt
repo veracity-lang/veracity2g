@@ -3,8 +3,8 @@ spawns: [1, 2, 3, 4, 5, 6]
 { }
 
 === Task 4 (Doall) ===
-deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 3 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 5 [new job: false]: int curVotes;int voted;int weight}
-deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 3 [new job: false]: int curVotes;int voted;int weight AND from 5 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
+deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 3 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 4 [new job: false]: int r_vote3;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted}
+deps_out: {from 4 [new job: false]: int r_vote3;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted AND from 5 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
 {
   vote3(vote3_voterID,
   vote3_proposal){
@@ -30,8 +30,8 @@ deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 3
 }
 
 === Task 5 (Doall) ===
-deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 3 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 4 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2}
-deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 3 [new job: false]: int curVotes;int voted;int weight AND from 4 [new job: false]: int curVotes;int voted;int weight}
+deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 3 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 4 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 5 [new job: false]: int r_vote4;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted}
+deps_out: {from 5 [new job: false]: int r_vote4;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted}
 {
   vote4(vote4_voterID,
   vote4_proposal){
@@ -57,8 +57,8 @@ deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 3
 }
 
 === Task 3 (Doall) ===
-deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 4 [new job: false]: int curVotes;int voted;int weight AND from 5 [new job: false]: int curVotes;int voted;int weight}
-deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 4 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 5 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
+deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_2,proposal_2],[voterID_1,proposal_1] => voterID_1 != voterID_2 AND from 3 [new job: false]: int r_vote2;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted}
+deps_out: {from 3 [new job: false]: int r_vote2;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted AND from 4 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 5 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
 {
   vote2(vote2_voterID,
   vote2_proposal){
@@ -84,8 +84,8 @@ deps_out: {from 2 [new job: false]: int curVotes;int voted;int weight AND from 4
 }
 
 === Task 2 (Doall) ===
-deps_in:  {from 1 [new job: false]: int scalingfactor AND from 3 [new job: false]: int curVotes;int voted;int weight AND from 4 [new job: false]: int curVotes;int voted;int weight AND from 5 [new job: false]: int curVotes;int voted;int weight}
-deps_out: {from 3 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 4 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 5 [new job: false]: int curVotes;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
+deps_in:  {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: int r_vote1;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted}
+deps_out: {from 2 [new job: false]: int r_vote1;hashtable[int, int] proposals;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted AND from 3 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 4 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2 AND from 5 [new job: false]: hashtable[int, int] proposals;int curVotes;hashtable[int, int] voter_vote;hashtable[int, int] voter_voted;int voted;int weight / commute_cond: [voterID_1,proposal_1],[voterID_2,proposal_2] => voterID_1 != voterID_2}
 {
   vote1(vote1_voterID,
   vote1_proposal){
@@ -111,7 +111,8 @@ deps_out: {from 3 [new job: false]: int curVotes;int voted;int weight / commute_
 }
 
 === Task 1 (Doall) ===
-deps_out: {from 2 [new job: false]: int scalingfactor AND from 3 [new job: false]: int scalingfactor AND from 4 [new job: false]: int scalingfactor AND from 5 [new job: false]: int scalingfactor}
+deps_in:  {from 1 [new job: false]: int scalingfactor}
+deps_out: {from 1 [new job: false]: int scalingfactor AND from 2 [new job: false]: int scalingfactor AND from 3 [new job: false]: int scalingfactor AND from 4 [new job: false]: int scalingfactor AND from 5 [new job: false]: int scalingfactor}
 {
   scalingfactor = 1000 * int_of_string(argv[1]);
 }

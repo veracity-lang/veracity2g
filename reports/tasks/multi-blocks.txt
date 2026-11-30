@@ -1,5 +1,5 @@
 === Init Task ===
-spawns: [1, 2, 9, 3, 4, 5, 6, 7, 8]
+spawns: [2, 3, 1, 4, 5, 6, 7, 8, 9]
 {
   hashtable[int, int] tbl = new hashtable[int, int];
   int n = 1000 * int_of_string(argv[1]);
@@ -13,15 +13,13 @@ spawns: [1, 2, 9, 3, 4, 5, 6, 7, 8]
   int i_2 = 3;
   int i_3 = 4;
   int j = 0;
-  int[] files = new int[10];
 }
 
-=== Task 6 (Doall) ===
-deps_in:  {from 3 [new job: false]: [] / commute_cond: [files,i_1],[tbl,x,y] => true AND from 4 [new job: false]: [] / commute_cond: [files,i_1],[tbl,z,y] => true AND from 5 [new job: false]: [] / commute_cond: [files,i_1],[tbl,z,y] => true AND from 6 [new job: false]: [] / commute_cond: [files,i_2],[files,i_1] => files[i_2] == files[i_1] AND from 7 [new job: false]: int i;int[] files AND from 9 [new job: false]: int[] files}
-deps_out: {from 6 [new job: false]: [] / commute_cond: [files,i_1],[files,i_2] => files[i_2] == files[i_1] AND from 7 [new job: false]: int i;int[] files / commute_cond: [files,i_1],[files,i_3] => !(i_3 == i_1)}
+=== Task 7 (Doall) ===
+deps_in:  {from 1 [new job: false]: int[] files AND from 4 [new job: false]: [] / commute_cond: [i_1],[tbl,x] => true AND from 5 [new job: false]: [] / commute_cond: [i_1],[tbl,z] => true AND from 6 [new job: false]: [] / commute_cond: [i_1],[tbl,z] => true AND from 7 [new job: false]: [] / commute_cond: [i_2],[i_1] => files[i_2] == files[i_1]}
+deps_out: {from 7 [new job: false]: [] / commute_cond: [i_1],[i_2] => files[i_2] == files[i_1] AND from 8 [new job: false]: int[] files / commute_cond: [i_1],[i_3] => !(i_3 == i_1) AND from 9 [new job: false]: int[] files;int f}
 {
-  f4(files,
-  i){
+  f4(i){
     busy_wait(n);
     mutex_lock(0);
     f = files[i];
@@ -33,12 +31,11 @@ deps_out: {from 6 [new job: false]: [] / commute_cond: [files,i_1],[files,i_2] =
   }
 }
 
-=== Task 7 (Doall) ===
-deps_in:  {from 3 [new job: false]: [] / commute_cond: [files,i_3],[tbl,x,y] => true AND from 4 [new job: false]: [] / commute_cond: [files,i_3],[tbl,z,y] => true AND from 5 [new job: false]: [] / commute_cond: [files,i_3],[tbl,z,y] => true AND from 6 [new job: false]: int i;int[] files / commute_cond: [files,i_3],[files,i_1] => !(i_3 == i_1) AND from 9 [new job: false]: int[] files}
-deps_out: {from 6 [new job: false]: int i;int[] files}
+=== Task 8 (Doall) ===
+deps_in:  {from 1 [new job: false]: int[] files AND from 4 [new job: false]: [] / commute_cond: [i_3],[tbl,x] => true AND from 5 [new job: false]: [] / commute_cond: [i_3],[tbl,z] => true AND from 6 [new job: false]: [] / commute_cond: [i_3],[tbl,z] => true AND from 7 [new job: false]: int[] files / commute_cond: [i_3],[i_1] => !(i_3 == i_1) AND from 8 [new job: false]: int g;int[] files}
+deps_out: {from 8 [new job: false]: int g;int[] files AND from 9 [new job: false]: int[] files;int g}
 {
-  f6(files,
-  i){
+  f6(i){
     busy_wait(n);
     g = files[i];
     g = g + 5;
@@ -48,13 +45,12 @@ deps_out: {from 6 [new job: false]: int i;int[] files}
   }
 }
 
-=== Task 5 (Doall) ===
-deps_in:  {from 1 [new job: false]: hashtable[int, int] tbl AND from 2 [new job: false]: int z;hashtable[int, int] tbl AND from 3 [new job: false]: int y / commute_cond: [tbl,z,y],[tbl,x,y] => !(ht_size(tbl) > 0) && !(0 == ht_size(tbl)) && !(0 == z) || 0 == ht_size(tbl) && !(0 == z) || 0 == z AND from 4 [new job: false]: int y / commute_cond: [tbl,z,y],[tbl,z,y] => !(ht_size(tbl) > 0) && !(0 == z) || 0 == z}
-deps_out: {from 3 [new job: false]: int y AND from 4 [new job: false]: int y AND from 6 [new job: false]: [] / commute_cond: [tbl,z,y],[files,i_1] => true AND from 7 [new job: false]: [] / commute_cond: [tbl,z,y],[files,i_3] => true}
+=== Task 6 (Doall) ===
+deps_in:  {from 2 [new job: false]: hashtable[int, int] tbl AND from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: int y / commute_cond: [tbl,z],[tbl,x] => !(ht_size(tbl) > 0) && !(0 == ht_size(tbl)) && !(0 == z) || 0 == ht_size(tbl) && !(0 == z) || 0 == z AND from 5 [new job: false]: int y / commute_cond: [tbl,z],[tbl,z] => !(ht_size(tbl) > 0) && !(0 == z) || 0 == z AND from 6 [new job: false]: int y}
+deps_out: {from 6 [new job: false]: int y AND from 7 [new job: false]: [] / commute_cond: [tbl,z],[i_1] => true AND from 8 [new job: false]: [] / commute_cond: [tbl,z],[i_3] => true AND from 9 [new job: false]: int y}
 {
   f3(tbl,
-  z,
-  y){
+  z){
     busy_wait(n);
     if (ht_size(tbl) > 0) {
       mutex_lock(2);
@@ -64,13 +60,12 @@ deps_out: {from 3 [new job: false]: int y AND from 4 [new job: false]: int y AND
   }
 }
 
-=== Task 4 (Doall) ===
-deps_in:  {from 1 [new job: false]: hashtable[int, int] tbl AND from 2 [new job: false]: int z;hashtable[int, int] tbl AND from 3 [new job: false]: int y / commute_cond: [tbl,z,y],[tbl,x,y] => tbl[z] == tbl[x] && !(z == x) || z == x AND from 5 [new job: false]: int y}
-deps_out: {from 3 [new job: false]: int y AND from 5 [new job: false]: int y / commute_cond: [tbl,z,y],[tbl,z,y] => !(ht_size(tbl) > 0) && !(0 == z) || 0 == z AND from 6 [new job: false]: [] / commute_cond: [tbl,z,y],[files,i_1] => true AND from 7 [new job: false]: [] / commute_cond: [tbl,z,y],[files,i_3] => true}
+=== Task 5 (Doall) ===
+deps_in:  {from 2 [new job: false]: hashtable[int, int] tbl AND from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: int y / commute_cond: [tbl,z],[tbl,x] => tbl[z] == tbl[x] && !(z == x) || z == x AND from 5 [new job: false]: int y}
+deps_out: {from 5 [new job: false]: int y AND from 6 [new job: false]: int y / commute_cond: [tbl,z],[tbl,z] => !(ht_size(tbl) > 0) && !(0 == z) || 0 == z AND from 7 [new job: false]: [] / commute_cond: [tbl,z],[i_1] => true AND from 8 [new job: false]: [] / commute_cond: [tbl,z],[i_3] => true AND from 9 [new job: false]: int y}
 {
   f2(tbl,
-  z,
-  y){
+  z){
     mutex_lock(2);
     y = ht_get(tbl, z);
     mutex_unlock(2);
@@ -78,13 +73,12 @@ deps_out: {from 3 [new job: false]: int y AND from 5 [new job: false]: int y / c
   }
 }
 
-=== Task 3 (Doall) ===
-deps_in:  {from 1 [new job: false]: int x;hashtable[int, int] tbl AND from 2 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: int y AND from 5 [new job: false]: int y}
-deps_out: {from 4 [new job: false]: int y / commute_cond: [tbl,x,y],[tbl,z,y] => tbl[z] == tbl[x] && !(z == x) || z == x AND from 5 [new job: false]: int y / commute_cond: [tbl,x,y],[tbl,z,y] => !(ht_size(tbl) > 0) && !(0 == ht_size(tbl)) && !(0 == z) || 0 == ht_size(tbl) && !(0 == z) || 0 == z AND from 6 [new job: false]: [] / commute_cond: [tbl,x,y],[files,i_1] => true AND from 7 [new job: false]: [] / commute_cond: [tbl,x,y],[files,i_3] => true}
+=== Task 4 (Doall) ===
+deps_in:  {from 2 [new job: false]: hashtable[int, int] tbl AND from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: int y}
+deps_out: {from 4 [new job: false]: int y AND from 5 [new job: false]: int y / commute_cond: [tbl,x],[tbl,z] => tbl[z] == tbl[x] && !(z == x) || z == x AND from 6 [new job: false]: int y / commute_cond: [tbl,x],[tbl,z] => !(ht_size(tbl) > 0) && !(0 == ht_size(tbl)) && !(0 == z) || 0 == ht_size(tbl) && !(0 == z) || 0 == z AND from 7 [new job: false]: [] / commute_cond: [tbl,x],[i_1] => true AND from 8 [new job: false]: [] / commute_cond: [tbl,x],[i_3] => true AND from 9 [new job: false]: int y}
 {
   f1(tbl,
-  x,
-  y){
+  x){
     busy_wait(n);
     if (ht_mem(tbl, x)) {
       mutex_lock(2);
@@ -95,7 +89,14 @@ deps_out: {from 4 [new job: false]: int y / commute_cond: [tbl,x,y],[tbl,z,y] =>
 }
 
 === Task 9 (Sequential) ===
-deps_out: {from 6 [new job: false]: int[] files AND from 7 [new job: false]: int[] files}
+deps_in:  {from 1 [new job: false]: int[] files AND from 4 [new job: false]: int y AND from 5 [new job: false]: int y AND from 6 [new job: false]: int y AND from 7 [new job: false]: int[] files;int f AND from 8 [new job: false]: int[] files;int g}
+{
+  return y * 10000 + f * 100 + g + files[i] * 1000000;
+}
+
+=== Task 1 (Sequential) ===
+deps_in:  {from 1 [new job: false]: int j;int[] files}
+deps_out: {from 1 [new job: false]: int j;int[] files AND from 7 [new job: false]: int[] files AND from 8 [new job: false]: int[] files AND from 9 [new job: false]: int[] files}
 {
   while (j < 10) {
     mutex_lock(1);
@@ -105,23 +106,16 @@ deps_out: {from 6 [new job: false]: int[] files AND from 7 [new job: false]: int
   }
 }
 
-=== Task 2 (Sequential) ===
-deps_out: {from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: int z;hashtable[int, int] tbl AND from 5 [new job: false]: int z;hashtable[int, int] tbl}
+=== Task 3 (Sequential) ===
+deps_in:  {from 2 [new job: false]: hashtable[int, int] tbl AND from 3 [new job: false]: hashtable[int, int] tbl}
+deps_out: {from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: hashtable[int, int] tbl AND from 5 [new job: false]: hashtable[int, int] tbl AND from 6 [new job: false]: hashtable[int, int] tbl}
 {
-  mutex_lock(3);
   tbl[z] = 12;
-  mutex_unlock(3);
 }
 
-=== Task 1 (Doall) ===
-deps_out: {from 3 [new job: false]: int x;hashtable[int, int] tbl AND from 4 [new job: false]: hashtable[int, int] tbl AND from 5 [new job: false]: hashtable[int, int] tbl}
+=== Task 2 (Doall) ===
+deps_in:  {from 2 [new job: false]: hashtable[int, int] tbl}
+deps_out: {from 2 [new job: false]: hashtable[int, int] tbl AND from 3 [new job: false]: hashtable[int, int] tbl AND from 4 [new job: false]: hashtable[int, int] tbl AND from 5 [new job: false]: hashtable[int, int] tbl AND from 6 [new job: false]: hashtable[int, int] tbl}
 {
-  mutex_lock(3);
   tbl[x] = 12;
-  mutex_unlock(3);
-}
-
-=== Task 8 (Sequential) ===
-{
-  return 0;
 }
