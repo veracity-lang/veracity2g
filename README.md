@@ -419,10 +419,10 @@ This works for all three scripts.
 Run the three measurement scripts above, then:
 
 ```bash
-python3 ./speedup_plot_compare.py out-ncbpar out-nc out-noNB fig6 [--err]
+python3 ./speedup_plot_compare.py out-ncbpar out-nc out-noNB out-dswp-comparison-all-lock [--err]
 ```
 
-This writes one `<benchmark>-comparison.png` per benchmark to `fig6/`.
+This writes one `<benchmark>-comparison.png` per benchmark to `out-dswp-comparison-all-lock/`.
 `--err` adds error bars from `ratio_std.csv`.
 
 To plot a single result directory instead, run
@@ -512,7 +512,7 @@ highlighted locks can be used to count Locks.
 ### Geometric-mean speedup
 
 The overall speedup reported in the paper is the geometric mean of the
-Obsrv. column of Table 3 across its six benchmarks (4.49×).
+Obsrv. column of Table 3 across its six benchmarks (4.18×).
 
 ### Table 1
 
