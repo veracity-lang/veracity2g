@@ -1,0 +1,101 @@
+== motivation
+Tasks: 5
+Jobs: 23
+Avg job exec (pure): 1.323131 s
+Avg job exec (+deps): 2.389026 s
+Overtakes: 190
+Overtakes of running jobs: 32
+Overtakes denied (started): 0
+Overtakes denied (dirty): 0
+Re-checks passed: 19
+Re-checks failed: 0 (condition 0, unordered 0, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/motivation.vcy:[4.28-4.72]: reads written state (arr)
+Condition at ../benchmarks/ncb/motivation.vcy:[5.28-5.38]: reads no written state
+Condition at ../benchmarks/ncb/motivation.vcy:[6.28-6.38]: reads no written state
+4.571720
+== simple-io
+Tasks: 3
+Jobs: 3
+Avg job exec (pure): 0.027240 s
+Avg job exec (+deps): 0.027258 s
+Overtakes: 1
+Overtakes of running jobs: 1
+Overtakes denied (started): 0
+Overtakes denied (dirty): 0
+Re-checks passed: 1
+Re-checks failed: 0 (condition 0, unordered 0, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/simple-io.vcy:[2.43-2.93]: reads no written state
+0.042187
+== multi-blocks
+Tasks: 9
+Jobs: 9
+Avg job exec (pure): 0.169400 s
+Avg job exec (+deps): 0.271327 s
+Overtakes: 9
+Overtakes of running jobs: 8
+Overtakes denied (started): 0
+Overtakes denied (dirty): 0
+Re-checks passed: 4
+Re-checks failed: 0 (condition 0, unordered 0, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[10.30-10.34]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[11.30-11.34]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[12.30-12.34]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[13.30-13.34]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[3.32-3.71]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[4.32-4.74]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[5.28-5.52]: reads written state (files)
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[6.28-6.41]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[7.32-7.132]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[8.30-8.34]: reads no written state
+Condition at ../benchmarks/ncb/multi-blocks.vcy:[9.30-9.34]: reads no written state
+0.612569
+== vote
+Tasks: 6
+Jobs: 6
+Avg job exec (pure): 10.149178 s
+Avg job exec (+deps): 10.149236 s
+Overtakes: 6
+Overtakes of running jobs: 3
+Overtakes denied (started): 0
+Overtakes denied (dirty): 0
+Re-checks passed: 3
+Re-checks failed: 0 (condition 0, unordered 0, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/vote.vcy:[10.67-10.89]: reads no written state
+Condition at ../benchmarks/ncb/vote.vcy:[5.67-5.89]: reads no written state
+Condition at ../benchmarks/ncb/vote.vcy:[6.67-6.89]: reads no written state
+Condition at ../benchmarks/ncb/vote.vcy:[7.67-7.89]: reads no written state
+Condition at ../benchmarks/ncb/vote.vcy:[8.67-8.89]: reads no written state
+Condition at ../benchmarks/ncb/vote.vcy:[9.67-9.89]: reads no written state
+15.279475
+== erc20
+Tasks: 6
+Jobs: 83
+Avg job exec (pure): 0.011930 s
+Avg job exec (+deps): 0.037349 s
+Overtakes: 1455
+Overtakes of running jobs: 331
+Overtakes denied (started): 0
+Overtakes denied (dirty): 315
+Re-checks passed: 51
+Re-checks failed: 3 (condition 0, unordered 3, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/erc20.vcy:[10.59-10.63]: reads no written state
+Condition at ../benchmarks/ncb/erc20.vcy:[7.92-7.141]: reads written state (account)
+Condition at ../benchmarks/ncb/erc20.vcy:[8.38-8.42]: reads no written state
+0.168886
+== banking
+Tasks: 10
+Jobs: 3005
+Avg job exec (pure): 0.005581 s
+Avg job exec (+deps): 1.300344 s
+Overtakes: 499000
+Overtakes of running jobs: 452877
+Overtakes denied (started): 0
+Overtakes denied (dirty): 0
+Re-checks passed: 997
+Re-checks failed: 0 (condition 0, unordered 0, unspawned jobs 0, running jobs write a condition's variables 0)
+Condition at ../benchmarks/ncb/banking.vcy:[2.62-2.82]: reads no written state
+Condition at ../benchmarks/ncb/banking.vcy:[3.68-3.88]: reads no written state
+Condition at ../benchmarks/ncb/banking.vcy:[4.65-4.85]: reads no written state
+Condition at ../benchmarks/ncb/banking.vcy:[5.67-5.103]: reads no written state
+Condition at ../benchmarks/ncb/banking.vcy:[6.84-6.176]: reads no written state
+2.143309
